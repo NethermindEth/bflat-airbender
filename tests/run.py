@@ -112,6 +112,9 @@ except ValueError:
     cases.append(("ripemd -", "00" * 12 + "9c1185a5c5e9fc54612808977ee8f548b2258d31"))
     cases.append(("ripemd 616263", "00" * 12 + "8eb208f7e05d987a9b044a8e98c6b087f15a0bfc"))
 
+for data in [b"", b"abc"] + [rng.randbytes(n) for n in (1, 3, 31, 32, 63, 64, 65, 127, 128, 129, 1000)]:
+    cases.append((f"blake2s {data.hex() or '-'}", hashlib.blake2s(data).hexdigest()))
+
 # blake2b("abc") is one F call with the final flag, rounds 12, over the parameter-xored IV.
 iv = [0x6a09e667f3bcc908, 0xbb67ae8584caa73b, 0x3c6ef372fe94f82b, 0xa54ff53a5f1d36f1,
       0x510e527fade682d1, 0x9b05688c2b3e6c1f, 0x1f83d9abfb41bd6b, 0x5be0cd19137e2179]

@@ -20,7 +20,7 @@ case "$platform" in
     *) echo "unknown platform $platform" >&2; exit 1 ;;
 esac
 
-sources=(keccak sha256 ripemd160 blake2f ecc modexp ec bn254 bls12 mont "platform_$platform")
+sources=(keccak sha256 ripemd160 blake2f blake2s ecc modexp ec bn254 bls12 mont "platform_$platform")
 # The u256 delegation exists only on Airbender; elsewhere u256_soft computes its results.
 [ "$platform" = airbender ] || sources+=(u256_soft)
 out="$TOP/output/$platform"
@@ -53,7 +53,7 @@ llvm-ar rcs "$out/libairbender.a" "$obj/libairbender.o"
 # bflat provides: the memory functions of musl, the compiler-rt builtins and the platform interface of the entry.
 required=(read_input write_output sys_write zkvm_keccak256 zkvm_sha256 zkvm_secp256k1_ecrecover)
 [ "$platform" = airbender ] && required+=(airbender_read_prehashed_input airbender_exit airbender_fail airbender_u256_op airbender_keccak256
-    airbender_secp256k1_ecrecover_batch airbender_keccak_f1600_in_place)
+    airbender_secp256k1_ecrecover_batch airbender_keccak_f1600_in_place airbender_blake2s256 airbender_blake2s_compress)
 for s in "${required[@]}"; do
     grep -qx "$s" "$obj/exports.txt" || { echo "libairbender.a does not define $s" >&2; exit 1; }
 done
