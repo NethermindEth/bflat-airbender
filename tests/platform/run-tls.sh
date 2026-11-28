@@ -10,7 +10,7 @@ trap 'rm -rf "$work_dir"' EXIT
 
 clang --target=riscv32-unknown-elf -march=rv32im -mabi=ilp32 \
     -c "$test_dir/airbender-tls.S" -o "$work_dir/input.o"
-"${BFLAT_LD:-ld.lld}" -static --no-relax \
+"${BFLAT_LD:-ld.lld}" -static --no-relax --fatal-warnings \
     -T "$test_dir/../../platform/airbender.ld" \
     "$work_dir/input.o" -o "$work_dir/guest"
 "${BFLAT_OBJCOPY:-llvm-objcopy}" -O binary "$work_dir/guest" "$work_dir/guest.bin"
