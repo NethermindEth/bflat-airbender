@@ -45,6 +45,8 @@ guest):
   secp256k1 and P-256 signatures, modexp, BN254, BLS12-381 and KZG point
   evaluation. The field arithmetic runs on Airbender's u256 delegation
   (CSR 0x7ca), Keccak on its Keccak-f delegation.
+- BLAKE2s-256 for ZKsync OS guests (`airbender_blake2s256`, `airbender_blake2s_compress`) on the
+  BLAKE2s round-function delegation (CSR 0x7c7), ten rounds per compression.
 
 - Guests opt in to witness prehashing by calling `airbender_read_prehashed_input`
   with the same arguments as `read_input`. It hashes witness nodes and code
