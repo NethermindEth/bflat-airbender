@@ -85,12 +85,13 @@ _start:
     addi    t0, t0, 256
     addi    t1, t1, 256
     bleu    t1, t4, 1b
-3:  bgeu    t1, t2, 2f
+3:  beq     t1, t2, 2f
+4:
     lw      t3, 0(t0)
     sw      t3, 0(t1)
     addi    t0, t0, 4
     addi    t1, t1, 4
-    j       3b
+    bne     t1, t2, 4b
 2:
     /* .bss needs no clearing: RAM starts zeroed, in the circuit (its memory
      * argument fixes the initial value at 0) and in the simulator alike, and
