@@ -10,9 +10,36 @@
 #include <stddef.h>
 #include <stdint.h>
 
-/* The bare-metal build has no libc headers; the runtime provides both. */
+/* The bare-metal build has no libc headers; the runtime provides both. Their contracts are those of the runtime's:
+   with n = 0 they touch no memory, so a pointer just past a buffer is a valid argument, as the hashes pass when the
+   message is a whole number of blocks. (C11 asks for valid pointers even then, as does the libc of Frama-C.) */
+/*@ requires \valid((char *)dst + (0 .. n - 1)) && \valid_read((char *)src + (0 .. n - 1));
+    requires \separated((char *)dst + (0 .. n - 1), (char *)src + (0 .. n - 1));
+    terminates \true;
+    assigns ((char *)dst)[0 .. n - 1] \from ((char *)src)[0 .. n - 1];
+    assigns \result \from dst;
+    ensures \result == dst;
+    exits \false; */
 void *memcpy(void *dst, const void *src, size_t n);
+/*@ requires \valid((char *)dst + (0 .. n - 1));
+    terminates \true;
+    assigns ((char *)dst)[0 .. n - 1] \from c;
+    assigns \result \from dst;
+    ensures \result == dst;
+    exits \false; */
 void *memset(void *dst, int c, size_t n);
+
+/* Unrolls the loop that follows fully. Frama-C does not parse clang's loop pragma, and the unrolling does not
+   change what the loop computes. */
+#ifdef __FRAMAC__
+#define UNROLL_FULL
+/* Frama-C knows no alignment hint, and no contract of the builtin memcpy: the pointer is the same, the copy is
+   memcpy's. */
+#define __builtin_assume_aligned(p, a) ((void *)(p))
+#define __builtin_memcpy memcpy
+#else
+#define UNROLL_FULL _Pragma("clang loop unroll(full)")
+#endif
 
 typedef enum
 {
@@ -25,12 +52,18 @@ typedef enum
 __attribute__((noreturn)) void airbender_fail(uint32_t code);
 
 /* The Keccak-f[1600] permutation: the platform's, a delegation on Airbender. */
+/*@ requires \valid(state + (0 .. 24));
+    assigns state[0 .. 24] \from state[0 .. 24]; */
 void keccak_f1600(uint64_t state[25]);
 #ifdef AIRBENDER
+/*@ requires \valid_read(data + (0 .. len - 1)) && \valid(out + (0 .. 31));
+    assigns out[0 .. 31] \from data[0 .. len - 1], len; */
 void airbender_keccak256(const uint8_t *data, size_t len, uint8_t out[32]);
 /* Keccak-256 of len bytes laid out as the guest's EVM memory is, from an aligned group: byte k at data[k ^ 3]. */
 void airbender_keccak256_laid_out(const uint8_t *data, size_t len, uint8_t out[32]);
 #endif
+/*@ requires \valid(state + (0 .. 24));
+    assigns state[0 .. 24] \from state[0 .. 24]; */
 void keccak_f1600_soft(uint64_t state[25]);
 
 void airbender_blake2s256(const uint8_t *data, uint32_t len, uint8_t out[32]);

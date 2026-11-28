@@ -1,0 +1,4 @@
+# load_block writes the bytes of a message into the words of Block, and airbender_blake2s256 copies the words of
+# State out as bytes: accesses that change the type of the memory, which the typed memory model of WP cannot follow.
+# The two entry points (with load_block inlined in them) are covered by Eva instead: verify/eva/blake2s.c.
+-wp-skip-fct load_block,airbender_blake2s256,airbender_blake2s_compress

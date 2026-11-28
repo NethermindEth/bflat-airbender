@@ -27,17 +27,23 @@ void mont_init(mont_ctx *ctx, const uint32_t n[8]);
 
 /* The context's scratch: contexts live in RAM and are written only here and by mont_init, while the operations
    take them as const. */
+/*@ assigns \nothing;
+    ensures \result == &ctx->t; */
 MONT_INLINE u256d *mont_t(const mont_ctx *ctx)
 {
     return (u256d *)&ctx->t;
 }
 
+/*@ assigns \nothing;
+    ensures \result == &ctx->hi; */
 MONT_INLINE u256d *mont_hi(const mont_ctx *ctx)
 {
     return (u256d *)&ctx->hi;
 }
 
 /* *v -= n when that does not borrow, or unconditionally when `wrapped` says *v overflowed. */
+/*@ requires \valid(v) && \valid(ctx) && \separated(v, &ctx->n, &ctx->t);
+    assigns *v, ctx->t; */
 MONT_INLINE void mont_reduce_once(u256d *v, uint32_t wrapped, const mont_ctx *ctx)
 {
     if (wrapped)
@@ -56,6 +62,11 @@ MONT_INLINE void mont_reduce_once(u256d *v, uint32_t wrapped, const mont_ctx *ct
 /* r = a * b * R^-1 mod n, for a, b < n. r may alias a or b. */
 /* With m = lo(ab) * n^-1 mod R, m*n has the low half of ab, so (ab - mn) / R = hi(ab) - hi(mn): a
    difference in (-n, n) that needs no carry from the low halves. hi(ab) is formed in r itself. */
+/*@ requires \valid(r) && \valid_read(a) && \valid_read(b) && \valid(ctx);
+    requires (r == a || \separated(r, a)) && (r == b || \separated(r, b)) && (a == b || \separated(a, b));
+    requires \separated(r, &ctx->n, &ctx->ninv, &ctx->t, &ctx->hi);
+    requires \separated(a, &ctx->t, &ctx->hi) && \separated(b, &ctx->t, &ctx->hi);
+    assigns *r, ctx->t, ctx->hi; */
 MONT_INLINE void mont_mul(u256d *r, const u256d *a, const u256d *b, const mont_ctx *ctx)
 {
     if (r == b && r != a)
@@ -84,6 +95,11 @@ MONT_INLINE void mont_mul(u256d *r, const u256d *a, const u256d *b, const mont_c
 }
 
 /* r = a + b mod n and r = a - b mod n, for a, b < n. r may alias a or b. */
+/*@ requires \valid(r) && \valid_read(a) && \valid_read(b) && \valid(ctx);
+    requires (r == a || \separated(r, a)) && (r == b || \separated(r, b)) && (a == b || \separated(a, b));
+    requires \separated(r, &ctx->n, &ctx->ninv, &ctx->t, &ctx->hi);
+    requires \separated(a, &ctx->t, &ctx->hi) && \separated(b, &ctx->t, &ctx->hi);
+    assigns *r, ctx->t, ctx->hi; */
 MONT_INLINE void mont_add(u256d *r, const u256d *a, const u256d *b, const mont_ctx *ctx)
 {
     if (r == b)
@@ -104,6 +120,11 @@ MONT_INLINE void mont_add(u256d *r, const u256d *a, const u256d *b, const mont_c
     mont_reduce_once(r, wrapped, ctx);
 }
 
+/*@ requires \valid(r) && \valid_read(a) && \valid_read(b) && \valid(ctx);
+    requires (r == a || \separated(r, a)) && (r == b || \separated(r, b)) && (a == b || \separated(a, b));
+    requires \separated(r, &ctx->n, &ctx->ninv, &ctx->t, &ctx->hi);
+    requires \separated(a, &ctx->t, &ctx->hi) && \separated(b, &ctx->t, &ctx->hi);
+    assigns *r, ctx->hi; */
 MONT_INLINE void mont_sub(u256d *r, const u256d *a, const u256d *b, const mont_ctx *ctx)
 {
     if (r == b)
@@ -119,6 +140,10 @@ MONT_INLINE void mont_sub(u256d *r, const u256d *a, const u256d *b, const mont_c
 }
 
 /* Into the domain (a < n) and out of it. */
+/*@ requires \valid(r) && \valid_read(a) && \valid(ctx) && (r == a || \separated(r, a));
+    requires \separated(r, &ctx->n, &ctx->ninv, &ctx->r2, &ctx->t, &ctx->hi);
+    requires \separated(a, &ctx->r2, &ctx->t, &ctx->hi);
+    assigns *r, ctx->t, ctx->hi; */
 void mont_to(u256d *r, const u256d *a, const mont_ctx *ctx);
 void mont_from(u256d *r, const u256d *a, const mont_ctx *ctx);
 

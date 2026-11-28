@@ -13,6 +13,8 @@ static const uint32_t K[64] = {
     0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2,
 };
 
+/*@ requires 0 < n < 32;
+    assigns \nothing; */
 static inline uint32_t rotr32(uint32_t x, unsigned n)
 {
     return (x >> n) | (x << (32 - n));
@@ -37,10 +39,16 @@ static inline uint32_t rotr32(uint32_t x, unsigned n)
     } while (0)
 
 /* The 64 rounds over kw[i] = K[i] + W[i]. */
+/*@ requires \valid(h + (0 .. 7)) && \valid_read(kw + (0 .. 63));
+    requires \separated(h + (0 .. 7), kw + (0 .. 63));
+    assigns h[0 .. 7]; */
 static void rounds(uint32_t h[8], const uint32_t kw[64])
 {
     uint32_t a = h[0], b = h[1], c = h[2], d = h[3], e = h[4], f = h[5], g = h[6], hh = h[7];
     uint32_t bc = b ^ c;
+    /*@ loop invariant 0 <= i <= 64 && i % 8 == 0;
+        loop assigns i, a, b, c, d, e, f, g, hh, bc;
+        loop variant 64 - i; */
     for (int i = 0; i < 64; i += 8)
     {
         ROUND(a, b, c, d, e, f, g, hh, kw[i]);
@@ -63,14 +71,26 @@ static void rounds(uint32_t h[8], const uint32_t kw[64])
 }
 
 /* kw[i] = K[i] + W[i] for the message schedule W of a block whose first sixteen words are w. */
+/*@ requires \valid(kw + (0 .. 63)) && \valid(w + (0 .. 15));
+    requires \separated(kw + (0 .. 63), w + (0 .. 15));
+    assigns kw[0 .. 63], w[0 .. 15]; */
 static void schedule(uint32_t kw[64], uint32_t w[16])
 {
+    /*@ loop invariant 0 <= i <= 16;
+        loop assigns i, kw[0 .. 15];
+        loop variant 16 - i; */
     for (int i = 0; i < 16; i++)
         kw[i] = K[i] + w[i];
     /* Sixteen steps a round, so every index into the window is a constant. */
+    /*@ loop invariant i == 16 || i == 32 || i == 48 || i == 64;
+        loop assigns i, w[0 .. 15], kw[16 .. 63];
+        loop variant 64 - i; */
     for (int i = 16; i < 64; i += 16)
     {
-#pragma clang loop unroll(full)
+        /*@ loop invariant 0 <= j <= 16;
+            loop assigns j, w[0 .. 15], kw[i .. i + 15];
+            loop variant 16 - j; */
+        UNROLL_FULL
         for (int j = 0; j < 16; j++)
         {
             uint32_t next = w[j] + SSIG0(w[(j + 1) & 15]) + w[(j + 9) & 15] + SSIG1(w[(j + 14) & 15]);
@@ -80,9 +100,15 @@ static void schedule(uint32_t kw[64], uint32_t w[16])
     }
 }
 
+/*@ requires \valid(h + (0 .. 7)) && \valid_read(block + (0 .. 63));
+    requires \separated(h + (0 .. 7), block + (0 .. 63));
+    assigns h[0 .. 7]; */
 static void compress(uint32_t h[8], const uint8_t block[64])
 {
     uint32_t w[16], kw[64];
+    /*@ loop invariant 0 <= i <= 16;
+        loop assigns i, w[0 .. 15];
+        loop variant 16 - i; */
     for (int i = 0; i < 16; i++)
         w[i] = ((uint32_t)block[4 * i] << 24) | ((uint32_t)block[4 * i + 1] << 16) |
                ((uint32_t)block[4 * i + 2] << 8) | block[4 * i + 3];
@@ -95,6 +121,9 @@ static void compress(uint32_t h[8], const uint8_t block[64])
 static uint32_t PadKw64[64];
 static int PadKw64Ready;
 
+/*@ requires \valid(h + (0 .. 7));
+    requires \separated(h + (0 .. 7), PadKw64 + (0 .. 63), &PadKw64Ready);
+    assigns h[0 .. 7], PadKw64[0 .. 63], PadKw64Ready; */
 static void compress_pad64(uint32_t h[8])
 {
     if (!PadKw64Ready)
@@ -107,11 +136,21 @@ static void compress_pad64(uint32_t h[8])
     rounds(h, PadKw64);
 }
 
+/*@ requires \valid_read(data + (0 .. len - 1)) && \valid(output + (0 .. 31));
+    requires \separated(output + (0 .. 31), PadKw64 + (0 .. 63), &PadKw64Ready);
+    requires \separated(data + (0 .. len - 1), PadKw64 + (0 .. 63), &PadKw64Ready);
+    assigns output[0 .. 31], PadKw64[0 .. 63], PadKw64Ready;
+    ensures \result == ZKVM_EOK; */
 zkvm_status zkvm_sha256(const uint8_t *data, size_t len, uint8_t output[32])
 {
     uint32_t h[8] = {0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19};
     uint64_t bits = (uint64_t)len * 8;
 
+    /*@ loop invariant 0 <= len <= \at(len, Pre);
+        loop invariant data == \at(data, Pre) + (\at(len, Pre) - len);
+        loop invariant \valid_read(data + (0 .. len - 1));
+        loop assigns len, data, h[0 .. 7];
+        loop variant len; */
     while (len >= 64)
     {
         compress(h, data);
@@ -127,6 +166,9 @@ zkvm_status zkvm_sha256(const uint8_t *data, size_t len, uint8_t output[32])
         memcpy(tail, data, len);
         tail[len] = 0x80;
         size_t tailLen = len < 56 ? 64 : 128;
+        /*@ loop invariant 0 <= i <= 8;
+            loop assigns i, tail[0 .. 127];
+            loop variant 8 - i; */
         for (int i = 0; i < 8; i++)
             tail[tailLen - 1 - i] = (uint8_t)(bits >> (8 * i));
         compress(h, tail);
@@ -134,6 +176,9 @@ zkvm_status zkvm_sha256(const uint8_t *data, size_t len, uint8_t output[32])
             compress(h, tail + 64);
     }
 
+    /*@ loop invariant 0 <= i <= 8;
+        loop assigns i, output[0 .. 31];
+        loop variant 8 - i; */
     for (int i = 0; i < 8; i++)
     {
         output[4 * i] = (uint8_t)(h[i] >> 24);

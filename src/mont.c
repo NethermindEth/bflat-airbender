@@ -6,79 +6,119 @@
  */
 #include "mont.h"
 
+/* The scratch of the functions below, in RAM as the delegation needs it. At file scope rather than static in each
+   function, so that their contracts can name what they write. */
+static u256d OnePlain;
+static u256d PowTable[16], PowAcc;
+static u256d InitX, InitT, InitU, InitTwo;
 
 void mont_to(u256d *r, const u256d *a, const mont_ctx *ctx)
 {
     mont_mul(r, a, &ctx->r2, ctx);
 }
 
+/*@ requires \valid(r) && \valid_read(a) && \valid(ctx) && (r == a || \separated(r, a));
+    requires \separated(r, &ctx->n, &ctx->ninv, &ctx->t, &ctx->hi);
+    requires \separated(a, &ctx->t, &ctx->hi);
+    requires \separated(&OnePlain, r, a, ctx);
+    assigns *r, ctx->t, ctx->hi, OnePlain; */
 void mont_from(u256d *r, const u256d *a, const mont_ctx *ctx)
 {
-    static u256d one_plain;
-    one_plain = (u256d){{1}};
-    mont_mul(r, a, &one_plain, ctx);
+    OnePlain = (u256d){{1}};
+    mont_mul(r, a, &OnePlain, ctx);
 }
 
 /* By 4-bit windows from the top non-zero one. */
+/*@ requires \valid(r) && \valid_read(a) && \valid_read(e) && \valid(ctx);
+    requires \separated(r, ctx) && \separated(a, &ctx->t, &ctx->hi);
+    requires \separated(PowTable + (0 .. 15), &PowAcc, r, a, e, ctx);
+    assigns *r, ctx->t, ctx->hi, PowTable[0 .. 15], PowAcc; */
 void mont_pow(u256d *r, const u256d *a, const u256d *e, const mont_ctx *ctx)
 {
-    static u256d table[16], acc;
-    table[0] = ctx->one;
-    table[1] = *a;
+    PowTable[0] = ctx->one;
+    PowTable[1] = *a;
+    /*@ loop invariant 2 <= i <= 16;
+        loop assigns i, PowTable[2 .. 15], ctx->t, ctx->hi;
+        loop variant 16 - i; */
     for (int i = 2; i < 16; i++)
-        mont_mul(&table[i], &table[i - 1], a, ctx);
+        mont_mul(&PowTable[i], &PowTable[i - 1], a, ctx);
 
     int window = 63;
+    /*@ loop invariant 0 <= window <= 63;
+        loop assigns window;
+        loop variant window; */
     while (window > 0 && ((e->w[window / 8] >> (4 * (window % 8))) & 15) == 0)
         window--;
-    acc = table[(e->w[window / 8] >> (4 * (window % 8))) & 15];
+    PowAcc = PowTable[(e->w[window / 8] >> (4 * (window % 8))) & 15];
+    /*@ loop invariant -1 <= window <= 62;
+        loop assigns window, PowAcc, ctx->t, ctx->hi;
+        loop variant window; */
     for (window--; window >= 0; window--)
     {
+        /*@ loop invariant 0 <= s <= 4;
+            loop assigns s, PowAcc, ctx->t, ctx->hi;
+            loop variant 4 - s; */
         for (int s = 0; s < 4; s++)
-            mont_mul(&acc, &acc, &acc, ctx);
+            mont_mul(&PowAcc, &PowAcc, &PowAcc, ctx);
         uint32_t bits = (e->w[window / 8] >> (4 * (window % 8))) & 15;
         if (bits)
-            mont_mul(&acc, &acc, &table[bits], ctx);
+            mont_mul(&PowAcc, &PowAcc, &PowTable[bits], ctx);
     }
-    *r = acc;
+    *r = PowAcc;
 }
 
+/* The termination of the loop that finds R mod n is not proved (see there). */
+/*@ requires \valid(ctx) && \valid_read(n + (0 .. 7)) && \separated(ctx, n + (0 .. 7));
+    requires \separated(&InitX, &InitT, &InitU, &InitTwo, ctx, n + (0 .. 7));
+    terminates \false;
+    assigns *ctx, InitX, InitT, InitU, InitTwo; */
 void mont_init(mont_ctx *ctx, const uint32_t n[8])
 {
-    static u256d x, t, u, two;
+    /*@ loop invariant 0 <= i <= 8;
+        loop assigns i, ctx->n.w[0 .. 7];
+        loop variant 8 - i; */
     for (int i = 0; i < 8; i++)
         ctx->n.w[i] = n[i];
 
     /* n^-1 mod R by Newton: n is its own inverse mod 8, and each step doubles the bits. */
-    x = ctx->n;
+    InitX = ctx->n;
+    /*@ loop invariant 0 <= step <= 7;
+        loop assigns step, InitT, InitTwo, InitX;
+        loop variant 7 - step; */
     for (int step = 0; step < 7; step++)
     {
-        t = ctx->n;
-        u256_op(&t, &x, U256_MUL_LOW);
-        two = (u256d){{2}};
-        u256_op(&two, &t, U256_SUB);
-        u256_op(&x, &two, U256_MUL_LOW);
+        InitT = ctx->n;
+        u256_op(&InitT, &InitX, U256_MUL_LOW);
+        InitTwo = (u256d){{2}};
+        u256_op(&InitTwo, &InitT, U256_SUB);
+        u256_op(&InitX, &InitTwo, U256_MUL_LOW);
     }
-    ctx->ninv = x;
+    ctx->ninv = InitX;
 
     /* R mod n = (R - n) mod n. */
-    u = (u256d){{0}};
-    u256_op(&u, &ctx->n, U256_SUB);
+    InitU = (u256d){{0}};
+    u256_op(&InitU, &ctx->n, U256_SUB);
+    /* Each round takes n off u, which stays below 2^256: at most 2^256 / n rounds, a bound the contract of the
+       delegation does not give, so no variant. */
+    /*@ loop assigns InitT, InitU; */
     for (;;)
     {
-        t = u;
-        if (u256_op(&t, &ctx->n, U256_SUB))
+        InitT = InitU;
+        if (u256_op(&InitT, &ctx->n, U256_SUB))
             break;
-        u = t;
+        InitU = InitT;
     }
-    ctx->one = u;
+    ctx->one = InitU;
 
     /* R^2 mod n: double R mod n 256 times. */
+    /*@ loop invariant 0 <= i <= 256;
+        loop assigns i, InitT, InitU, ctx->t;
+        loop variant 256 - i; */
     for (int i = 0; i < 256; i++)
     {
-        t = u;
-        uint32_t wrapped = u256_op(&u, &t, U256_ADD);
-        mont_reduce_once(&u, wrapped, ctx);
+        InitT = InitU;
+        uint32_t wrapped = u256_op(&InitU, &InitT, U256_ADD);
+        mont_reduce_once(&InitU, wrapped, ctx);
     }
-    ctx->r2 = u;
+    ctx->r2 = InitU;
 }

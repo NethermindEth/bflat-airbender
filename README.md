@@ -131,6 +131,57 @@ and roots with a trie built from scratch.
 `tests/platform/run-tls.sh` checks that the memory map keeps the initialized
 TLS in the ROM copy of the RAM block.
 
+## Verification
+
+The sources in `verify/files.txt` carry ACSL contracts, which Frama-C checks
+on both platforms (`-DAIRBENDER` and the linux build), for the rv32im/ilp32
+target of `verify/machdep_rv32.yaml`:
+
+| Script | What it proves |
+|--------|----------------|
+| `verify/check_acsl.py` | Every file parses under Frama-C, and every function it defines, the static inline ones of its headers included, has a contract |
+| `verify/run_wp.sh` | WP with RTE guards proves every goal of every file: the contracts, the loop invariants, and the absence of out-of-bounds accesses, signed overflows, bad shifts and other undefined behaviour |
+| `verify/run_eva.sh` | Eva runs the harnesses of `verify/eva/` with no alarm, for the functions WP cannot follow |
+
+The files are the hashes (`sha256`, `keccak`, `ripemd160`, `blake2f`,
+`blake2s`), the Montgomery arithmetic (`mont`) and `u256_soft`.
+
+Where Airbender runs a delegation, an inline asm block, Frama-C sees a
+declaration instead, and its contract states what the delegation reads and
+writes. The proofs assume that contract. The contract of `u256_op` in
+`u256.h` asks for two distinct operands and an operation the delegation
+knows, and gives a flag of 0 or 1. So WP checks that no caller passes one
+operand twice (which `mont_add` and `mont_mul` copy around) and that a borrow
+used as the next operation is `U256_ADD`. On linux, `u256_soft.c` proves the
+same contract.
+
+`memcpy` and `memset` have the contracts of the runtime's, in `zkvm.h`: with
+a length of 0 they touch no memory. The libc of Frama-C asks for valid
+pointers even then, as C11 does, but the hashes pass a pointer just past the
+message when it is a whole number of blocks.
+
+A file can give WP more options in `verify/<file>.opts`, with the reason:
+
+- `blake2s.opts`: the two entry points write a message's bytes into the words
+  of the delegation's buffers, which the typed memory model of WP cannot
+  follow. Eva covers them instead (`verify/eva/blake2s.c`), for every length
+  up to four blocks and one byte, at every alignment.
+- `mont.opts`: the `+cast` model, for the comparisons of a `u256d *` with a
+  `const u256d *`.
+
+Not proved: that the operands of the delegation are in RAM and 32-byte
+aligned, which the contract cannot state, and that the loop of `mont_init`
+that finds R mod n ends, which takes the arithmetic of the delegation
+(`terminates \false`).
+
+The Verify job of CI runs the three scripts in the `framac/frama-c:30.0`
+image. Locally:
+
+```bash
+docker run --rm -v "$PWD":/w -w /w framac/frama-c:30.0 \
+    sh -c 'python3 verify/check_acsl.py && verify/run_wp.sh && verify/run_eva.sh'
+```
+
 ## Release
 
 The Release workflow (run by hand, with the major.minor version) builds and

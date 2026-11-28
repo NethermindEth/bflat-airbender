@@ -14,21 +14,33 @@ static const uint8_t Sigma[10][16] = {
     {6, 15, 14, 9, 11, 3, 0, 8, 12, 2, 13, 7, 1, 4, 10, 5}, {10, 2, 8, 4, 7, 6, 1, 5, 15, 11, 9, 14, 3, 12, 13, 0},
 };
 
+/*@ requires 0 < n < 64;
+    assigns \nothing; */
 static inline uint64_t rotr64(uint64_t x, unsigned n)
 {
     return (x >> n) | (x << (64 - n));
 }
 
+/*@ requires \valid_read(p + (0 .. 7));
+    assigns \nothing; */
 static inline uint64_t load64(const uint8_t *p)
 {
     uint64_t v = 0;
+    /*@ loop invariant -1 <= b <= 7;
+        loop assigns b, v;
+        loop variant b + 1; */
     for (int b = 7; b >= 0; b--)
         v = (v << 8) | p[b];
     return v;
 }
 
+/*@ requires \valid(p + (0 .. 7));
+    assigns p[0 .. 7]; */
 static inline void store64(uint8_t *p, uint64_t v)
 {
+    /*@ loop invariant 0 <= b <= 8;
+        loop assigns b, p[0 .. 7];
+        loop variant 8 - b; */
     for (int b = 0; b < 8; b++)
         p[b] = (uint8_t)(v >> (8 * b));
 }
@@ -46,14 +58,26 @@ static inline void store64(uint8_t *p, uint64_t v)
         v[b] = rotr64(v[b] ^ v[c], 63);                                                                                \
     } while (0)
 
+/*@ requires \valid(h + (0 .. 63)) && \valid_read(m + (0 .. 127)) && \valid_read(t + (0 .. 15));
+    assigns h[0 .. 63];
+    ensures \result == ZKVM_EOK; */
 zkvm_status zkvm_blake2f(uint32_t rounds, uint8_t h[64], const uint8_t m[128], const uint8_t t[16], uint8_t f)
 {
     uint64_t hw[8], mw[16], v[16];
+    /*@ loop invariant 0 <= i <= 8;
+        loop assigns i, hw[0 .. 7];
+        loop variant 8 - i; */
     for (int i = 0; i < 8; i++)
         hw[i] = load64(h + 8 * i);
+    /*@ loop invariant 0 <= i <= 16;
+        loop assigns i, mw[0 .. 15];
+        loop variant 16 - i; */
     for (int i = 0; i < 16; i++)
         mw[i] = load64(m + 8 * i);
 
+    /*@ loop invariant 0 <= i <= 8;
+        loop assigns i, v[0 .. 15];
+        loop variant 8 - i; */
     for (int i = 0; i < 8; i++)
     {
         v[i] = hw[i];
@@ -64,6 +88,9 @@ zkvm_status zkvm_blake2f(uint32_t rounds, uint8_t h[64], const uint8_t m[128], c
     if (f)
         v[14] = ~v[14];
 
+    /*@ loop invariant 0 <= r <= rounds;
+        loop assigns r, v[0 .. 15];
+        loop variant rounds - r; */
     for (uint32_t r = 0; r < rounds; r++)
     {
         const uint8_t *s = Sigma[r % 10];
@@ -77,6 +104,9 @@ zkvm_status zkvm_blake2f(uint32_t rounds, uint8_t h[64], const uint8_t m[128], c
         G(3, 4, 9, 14, mw[s[14]], mw[s[15]]);
     }
 
+    /*@ loop invariant 0 <= i <= 8;
+        loop assigns i, h[0 .. 63];
+        loop variant 8 - i; */
     for (int i = 0; i < 8; i++)
         store64(h + 8 * i, hw[i] ^ v[i] ^ v[i + 8]);
     return ZKVM_EOK;
