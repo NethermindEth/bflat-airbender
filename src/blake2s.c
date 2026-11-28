@@ -91,30 +91,25 @@ static inline __attribute__((always_inline)) void compress(void)
 static inline __attribute__((always_inline)) void compress_counted(uint32_t length, uint32_t last)
 {
     State[8 + 12] = length ^ Iv[4];
-    State[8 + 14] = (0u - last) ^ Iv[6];
+    State[8 + 14] = (0u - (last != 0)) ^ Iv[6];
     compress();
 }
 
-/* Loads len (at most 64) bytes into Block, zero-padded. Word-aligned data is copied as words; the last word may
- * be read past the data, within its own aligned word, and its excess bytes are cleared. */
+/* Loads len (at most 64) bytes into Block, zero-padded. */
 static inline __attribute__((always_inline)) void load_block(const uint8_t *data, uint32_t len)
 {
+    uint32_t words = len / 4;
+    for (uint32_t i = words; i < 16; i++)
+        Block[i] = 0;
     if (((uintptr_t)data & 3) == 0)
     {
-        const uint32_t *w = (const uint32_t *)data;
-        uint32_t words = (len + 3) >> 2;
-        uint32_t i = 0;
-        for (; i < words; i++)
-            Block[i] = w[i];
-        for (; i < 16; i++)
-            Block[i] = 0;
-        if (len & 3)
-            Block[words - 1] &= 0xFFFFFFFFu >> (32 - 8 * (len & 3));
-        return;
+        for (uint32_t i = 0; i < words; i++)
+            __builtin_memcpy(&Block[i], __builtin_assume_aligned(data + 4 * i, 4), 4);
+        for (uint32_t i = words * 4; i < len; i++)
+            ((uint8_t *)Block)[i] = data[i];
     }
-    for (int i = 0; i < 16; i++)
-        Block[i] = 0;
-    memcpy(Block, data, len);
+    else
+        memcpy(Block, data, len);
 }
 
 static inline __attribute__((always_inline)) void store_chaining(uint32_t *h)
@@ -144,14 +139,15 @@ void airbender_blake2s256(const uint8_t *data, uint32_t len, uint8_t out[32])
     uint32_t absorbed = 0;
     while (len - absorbed > BlockBytes)
     {
-        load_block(data + absorbed, BlockBytes);
+        load_block(data, BlockBytes);
+        data += BlockBytes;
         absorbed += BlockBytes;
         compress_counted(absorbed, 0);
     }
-    load_block(data + absorbed, len - absorbed);
+    load_block(data, len - absorbed);
     compress_counted(len, 1);
     if (((uintptr_t)out & 3) == 0)
-        store_chaining((uint32_t *)out);
+        __builtin_memcpy(__builtin_assume_aligned(out, 4), State, 32);
     else
         memcpy(out, State, 32);
 }

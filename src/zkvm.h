@@ -33,6 +33,9 @@ void airbender_keccak256_laid_out(const uint8_t *data, size_t len, uint8_t out[3
 #endif
 void keccak_f1600_soft(uint64_t state[25]);
 
+void airbender_blake2s256(const uint8_t *data, uint32_t len, uint8_t out[32]);
+void airbender_blake2s_compress(uint32_t h[8], const uint8_t *block, uint32_t length, uint32_t last);
+
 /* Recovers the uncompressed public keys (x || y, big-endian) of count signatures: msgs holds 32-byte hashes,
    sigs 64-byte r || s, recids one byte each. ok[i] is 1 when outputs[i] holds signature i's key, as
    zkvm_secp256k1_ecrecover would give it, and 0 when that call would fail. The inverses of every r and of every

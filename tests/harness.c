@@ -8,8 +8,6 @@
 zkvm_status zkvm_keccak256(const uint8_t *data, size_t len, uint8_t output[32]);
 zkvm_status zkvm_sha256(const uint8_t *data, size_t len, uint8_t output[32]);
 zkvm_status zkvm_ripemd160(const uint8_t *data, size_t len, uint8_t output[32]);
-void airbender_blake2s256(const uint8_t *data, uint32_t len, uint8_t out[32]);
-void airbender_blake2s_compress(uint32_t h[8], const uint8_t *block, uint32_t length, uint32_t last);
 zkvm_status zkvm_blake2f(uint32_t rounds, uint8_t h[64], const uint8_t m[128], const uint8_t t[16], uint8_t f);
 zkvm_status zkvm_secp256k1_ecrecover(const uint8_t msg[32], const uint8_t sig[64], uint8_t recid, uint8_t out[64]);
 zkvm_status zkvm_secp256r1_verify(const uint8_t msg[32], const uint8_t sig[64], const uint8_t pk[64], bool *ok);
@@ -84,14 +82,14 @@ int main(void)
         else if (!strcmp(op, "blake2s"))
         {
             /* The one-shot hash from a misaligned copy too, and the same digest by the compression entry point. */
-            static uint8_t shifted[65536 + 4];
+            _Alignas(4) static uint8_t shifted[sizeof(Args[0]) + 1];
             static uint32_t h[8];
             static uint8_t block[64];
             st = ZKVM_EOK;
             memcpy(shifted + 1, Args[0], ArgLen[0]);
-            uint8_t again[32];
+            _Alignas(4) uint8_t again[33];
             airbender_blake2s256(Args[0], (uint32_t)ArgLen[0], out);
-            airbender_blake2s256(shifted + 1, (uint32_t)ArgLen[0], again + 0);
+            airbender_blake2s256(shifted + 1, (uint32_t)ArgLen[0], again + 1);
             static const uint32_t iv[8] = {0x6A09E667, 0xBB67AE85, 0x3C6EF372, 0xA54FF53A,
                                            0x510E527F, 0x9B05688C, 0x1F83D9AB, 0x5BE0CD19};
             memcpy(h, iv, 32);
@@ -101,8 +99,8 @@ int main(void)
                 airbender_blake2s_compress(h, shifted + 1 + done, done + 64, 0);
             memset(block, 0, 64);
             memcpy(block, Args[0] + done, len - done);
-            airbender_blake2s_compress(h, block, len, 1);
-            if (memcmp(out, again, 32) || memcmp(out, h, 32))
+            airbender_blake2s_compress(h, block, len, UINT32_MAX);
+            if (memcmp(out, again + 1, 32) || memcmp(out, h, 32))
                 printf("mismatch");
             else
                 print_hex(out, 32);
