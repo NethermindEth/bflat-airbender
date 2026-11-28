@@ -70,7 +70,7 @@ SECTIONS
     __image_text_end = .;
   } >rom :text
 
-  .rodata ALIGN(8) : {
+  .rodata ALIGN(32) : {
     *(.srodata .srodata.*)
     *(.rodata .rodata.*)
   } >rom :rodata

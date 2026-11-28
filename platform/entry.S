@@ -66,31 +66,24 @@ _start:
     la      sp, _init_stack_top
 
     /* Initialised RAM: one block linked to run in RAM and loaded in ROM, which
-     * the delegations cannot read. Eight words a round, then the rest one by
-     * one: without .NET's data rehydration the block is hundreds of KiB. */
+     * the delegations cannot read. 64 words a round, then the rest one by
+     * one: without .NET's data rehydration the block is hundreds of KiB, and
+     * each word takes a load and a store, so the pointer steps and the branch
+     * are what a longer round saves. */
     la      t0, __ram_init_load
     la      t1, __ram_init_start
     la      t2, __ram_init_end
-    addi    t4, t2, -32
+    addi    t4, t2, -256
     bgtu    t1, t4, 3f
-1:  lw      t3, 0(t0)
-    lw      t5, 4(t0)
-    lw      t6, 8(t0)
-    lw      a2, 12(t0)
-    lw      a3, 16(t0)
-    lw      a4, 20(t0)
-    lw      a5, 24(t0)
-    lw      a6, 28(t0)
-    sw      t3, 0(t1)
-    sw      t5, 4(t1)
-    sw      t6, 8(t1)
-    sw      a2, 12(t1)
-    sw      a3, 16(t1)
-    sw      a4, 20(t1)
-    sw      a5, 24(t1)
-    sw      a6, 28(t1)
-    addi    t0, t0, 32
-    addi    t1, t1, 32
+1:
+    .set    offset, 0
+    .rept   64
+    lw      t3, offset(t0)
+    sw      t3, offset(t1)
+    .set    offset, offset + 4
+    .endr
+    addi    t0, t0, 256
+    addi    t1, t1, 256
     bleu    t1, t4, 1b
 3:  bgeu    t1, t2, 2f
     lw      t3, 0(t0)
