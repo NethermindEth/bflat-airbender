@@ -1,0 +1,9 @@
+# The sources under proof, from src/, and the platforms build/build.sh compiles each for. verify/check_acsl.py and
+# verify/run_wp.sh read this list.
+sha256 airbender,linux
+keccak airbender,linux
+ripemd160 airbender,linux
+blake2f airbender,linux
+blake2s airbender,linux
+mont airbender,linux
+u256_soft linux

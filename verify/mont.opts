@@ -1,0 +1,5 @@
+# mont_mul, mont_add and mont_sub compare a u256d * with a const u256d * (r == b), and the kernel compares the two
+# as void *, a cast the typed memory model rejects, which hides the equality. +cast accepts the cast. It would also
+# accept an access through a pointer of another type, which would be unsound, but mont.c and mont.h access memory
+# only as u256d and its uint32_t words: the casts of the warnings are those comparisons.
+-wp-model typed+cast

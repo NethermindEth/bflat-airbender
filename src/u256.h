@@ -30,7 +30,23 @@ enum
     U256_MEMCOPY = 1u << 7 /* a = b */
 };
 
-#ifdef AIRBENDER
+/*@ // The operations the delegation knows: ADD, SUB and SUB_AND_NEGATE with or without a carry in, and the others
+    // alone.
+    predicate u256_valid_op(integer op) =
+        op == U256_ADD || op == (U256_ADD | U256_CARRY) || op == U256_SUB || op == (U256_SUB | U256_CARRY) ||
+        op == U256_SUB_AND_NEGATE || op == (U256_SUB_AND_NEGATE | U256_CARRY) ||
+        op == U256_MUL_LOW || op == U256_MUL_HIGH || op == U256_EQ || op == U256_MEMCOPY;
+*/
+
+/* The contract of the delegation, which the proofs of verify/ assume on Airbender and u256_soft.c proves elsewhere:
+   two distinct operands, an operation the delegation knows, a flag of 0 or 1. */
+/*@ requires \valid(a) && \valid_read(b) && \separated(a, b);
+    requires u256_valid_op(op);
+    terminates \true;
+    exits \false;
+    assigns a->w[0 .. 7] \from a->w[0 .. 7], b->w[0 .. 7], op;
+    ensures \result == 0 || \result == 1; */
+#if defined(AIRBENDER) && !defined(__FRAMAC__)
 /* Inline, as the delegation itself is one instruction: a call would cost several times it. */
 static inline uint32_t u256_op(u256d *a, const u256d *b, uint32_t op)
 {
@@ -46,9 +62,10 @@ uint32_t u256_op(u256d *a, const u256d *b, uint32_t op);
 
 /* The bytes of x reversed: Zbb's rev8, which Airbender's machines decode on their own, without the rest of Zbb.
  * One instruction where the shifts and masks are eight or more. */
+/*@ assigns \nothing; */
 static inline __attribute__((always_inline)) uint32_t rev8(uint32_t x)
 {
-#ifdef AIRBENDER
+#if defined(AIRBENDER) && !defined(__FRAMAC__)
     uint32_t r;
     __asm__(".insn i 0x13, 5, %0, %1, 0x698" : "=r"(r) : "r"(x));
     return r;
