@@ -68,3 +68,9 @@ jobs:
       # Eva reports no alarm on the harnesses of verify/eva/.
       - name: Eva
         run: docker run --rm -v "$PWD":/w -w /w "$FRAMAC_IMAGE" verify/run_eva.sh
+
+      # CBMC proves the bit facts the WP proofs take as given, for every value.
+      - name: CBMC
+        run: |
+          docker run --rm -v "$PWD":/w -w /w ubuntu:26.04 sh -c \
+            'apt-get update -qq && apt-get install -y -qq cbmc gcc libc6-dev > /dev/null && verify/run_cbmc.sh'

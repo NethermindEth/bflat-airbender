@@ -142,9 +142,20 @@ target of `verify/machdep_rv32.yaml`:
 | `verify/check_acsl.py` | Every file parses under Frama-C, and every function it defines, the static inline ones of its headers included, has a contract |
 | `verify/run_wp.sh` | WP with RTE guards proves every goal of every file: the contracts, the loop invariants, and the absence of out-of-bounds accesses, signed overflows, bad shifts and other undefined behaviour |
 | `verify/run_eva.sh` | Eva runs the harnesses of `verify/eva/` with no alarm, for the functions WP cannot follow |
+| `verify/run_cbmc.sh` | CBMC proves, for every value, the bit facts that the WP proofs take as given (`verify/cbmc/`) |
 
 The files are the hashes (`sha256`, `keccak`, `ripemd160`, `blake2f`,
-`blake2s`), the Montgomery arithmetic (`mont`) and `u256_soft`.
+`blake2s`), the Montgomery arithmetic (`mont`), `u256_soft`, MODEXP
+(`modexp`) and the checks of the witness encodings of the tries
+(`mpt_rlp`, which `mpt.c` includes).
+
+`modexp` is proved for every operand length up to its 1024-byte cap: the
+division of Knuth's algorithm D, the square-and-multiply of any modulus, the
+Montgomery exponentiation on the delegation for an odd one, and the check of a
+hinted inverse, whose reads of the hint tape stay within it
+(`field_tape_ok` in `u256.h`). `mpt_rlp` is proved for any bytes of any length
+an int holds: the check of a witness node, of a full or plain branch, and the
+decoding of an account and of a slot, read only the bytes they are given.
 
 Where Airbender runs a delegation, an inline asm block, Frama-C sees a
 declaration instead, and its contract states what the delegation reads and
@@ -168,18 +179,28 @@ A file can give WP more options in `verify/<file>.opts`, with the reason:
   up to four blocks and one byte, at every alignment.
 - `mont.opts`: the `+cast` model, for the comparisons of a `u256d *` with a
   `const u256d *`.
+- `modexp.opts`: the `+cast` model, as for `mont`, and the bit facts of the
+  lemmas at the top of `modexp.c` and of `norm_shift`, which WP's provers do
+  not relate to magnitude: `verify/cbmc/modexp_bits.c` proves them instead,
+  for every value.
 
 Not proved: that the operands of the delegation are in RAM and 32-byte
 aligned, which the contract cannot state, and that the loop of `mont_init`
 that finds R mod n ends, which takes the arithmetic of the delegation
 (`terminates \false`).
 
-The Verify job of CI runs the three scripts in the `framac/frama-c:30.0`
-image. Locally:
+The rest of `mpt.c`, the tries built over the checked nodes, is not proved:
+its safety rests on what the checks establish about each node, which the
+tests of `tests/mpt/` exercise.
+
+The Verify job of CI runs the Frama-C scripts in the `framac/frama-c:30.0`
+image, and the CBMC one with the `cbmc` of Ubuntu 26.04. Locally:
 
 ```bash
 docker run --rm -v "$PWD":/w -w /w framac/frama-c:30.0 \
     sh -c 'python3 verify/check_acsl.py && verify/run_wp.sh && verify/run_eva.sh'
+docker run --rm -v "$PWD":/w -w /w ubuntu:26.04 \
+    sh -c 'apt-get update -qq && apt-get install -y -qq cbmc gcc libc6-dev > /dev/null && verify/run_cbmc.sh'
 ```
 
 ## Release

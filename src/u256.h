@@ -83,7 +83,16 @@ typedef struct
     uint32_t active;
 } field_hints;
 extern field_hints FieldHints;
+/*@ // The hints left on the tape can be read: end is n hints past next, and the n can be read.
+    predicate field_tape_ok(u256d *next, u256d *end) =
+        \exists integer n; 0 <= n && end == next + n && \valid_read(next + (0 .. n - 1));
+    // What else the code uses is apart from every hint left.
+    predicate field_tape_apart(u256d *next, u256d *end, u256d *x) =
+        \forall integer i; 0 <= i && next + i < end ==> \separated(x, next + i);
+*/
 /* Called with each value that was computed for want of a hint, in tape order: the point a tape is recorded at. */
+/*@ requires \valid_read(v);
+    assigns \nothing; */
 void field_hint_emit(const u256d *v);
 
 #endif

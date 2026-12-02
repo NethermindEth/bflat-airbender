@@ -31,6 +31,12 @@ command -v "${FRAMAC}" > /dev/null 2>&1 || {
 	exit 1
 }
 
+# Z3 joins Alt-Ergo where the image has it: why3 must find it first, or WP skips it without a word.
+PROVERS=alt-ergo
+if command -v why3 > /dev/null 2>&1 && command -v z3 > /dev/null 2>&1 ; then
+	why3 config detect > /dev/null 2>&1 && PROVERS=alt-ergo,z3
+fi
+
 fail=0
 printf "%-12s %-10s %10s  %s\n" file platform proved status
 while read -r f platforms ; do
@@ -51,7 +57,7 @@ while read -r f platforms ; do
 		# (x & 15), which the provers alone do not find.
 		# shellcheck disable=SC2086 # the options are words on purpose
 		out=$("${FRAMAC}" -machdep verify/machdep_rv32.yaml -cpp-extra-args="-CC ${def} -Isrc" \
-			-wp -wp-rte -wp-timeout "${WP_TIMEOUT}" -wp-par "${NPROC}" -wp-no-warn-memory-model \
+			-wp -wp-rte -wp-timeout "${WP_TIMEOUT}" -wp-par "${NPROC}" -wp-no-warn-memory-model -wp-prover "${PROVERS}" \
 			-wp-auto wp:bitrange,wp:bitshift,wp:range,wp:split ${opts} "src/${f}.c" 2>&1)
 		rc=$?
 
