@@ -65,7 +65,7 @@ static void check_witness(int bls, const uint8_t *pair)
 
     /* Force the next miss to start at the cache slot held by the first pair. */
     unsigned slot = 0;
-    while (slot < LineCachePoints && !(LineCache[slot].of == C && fq_eq(&LineCache[slot].x, &q[0].x, 2)
+    while (slot < LineCachePoints && !(LineCacheOf[slot] == C && fq_eq(&LineCache[slot].x, &q[0].x, 2)
                                        && fq_eq(&LineCache[slot].y, &q[0].y, 2)))
         slot++;
     assert(slot < LineCachePoints);

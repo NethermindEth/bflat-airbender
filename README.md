@@ -141,7 +141,7 @@ target of `verify/machdep_rv32.yaml`:
 |--------|----------------|
 | `verify/check_acsl.py` | Every file parses under Frama-C, and every function it defines, the static inline ones of its headers included, has a contract |
 | `verify/run_wp.sh` | WP with RTE guards proves every goal of every file: the contracts, the loop invariants, and the absence of out-of-bounds accesses, signed overflows, bad shifts and other undefined behaviour |
-| `verify/run_eva.sh` | Eva runs the harnesses of `verify/eva/` with no alarm, for the functions WP cannot follow |
+| `verify/run_eva.sh` | Eva runs the harnesses of `verify/eva/` with no alarm, reaching every statement, for the code WP cannot follow |
 | `verify/run_cbmc.sh` | CBMC proves, for every value, the bit facts that the WP proofs take as given (`verify/cbmc/`) |
 
 The files are the hashes (`sha256`, `keccak`, `ripemd160`, `blake2f`,
@@ -156,6 +156,27 @@ hinted inverse, whose reads of the hint tape stay within it
 (`field_tape_ok` in `u256.h`). `mpt_rlp` is proved for any bytes of any length
 an int holds: the check of a witness node, of a full or plain branch, and the
 decoding of an account and of a slot, read only the bytes they are given.
+
+The elliptic-curve code (`ec.c`, `bn254.c`, `bls12.c` and `ecc.c`) reads a
+field element as limbs and as the operands of the delegation alike, which the
+typed model of WP cannot follow, so Eva covers it instead
+(`verify/eva/ec.c`): every entry point on any input bytes, with no hint tape
+or with any, with up to five pairs or items where it takes a count (two
+signatures for the batch verification), and called any number of times in a
+row, so that what it keeps from one call to the next (the lines of the last
+G2 points, the tables of G) is in every state earlier calls can leave. Each
+entry point is an analysis of its own. None may report an alarm, which
+includes a call of the delegation with operands or an operation its contract
+does not allow; on linux too, the analysis takes `u256_op` by that contract,
+which `u256_soft.c` is proved to meet. Together they must reach every
+statement: `verify/eva/unreached`, a Frama-C plug-in that `run_eva.sh`
+builds, lists the statements each analysis reaches. The exceptions are the
+lines in `verify/eva/ec.unreached`, each with its reason: the MSM paths that
+only batches of more signatures than the two of the harness take, and a case
+of `mont_mul` that only `modexp.c` uses. The `split` annotations in the
+sources keep apart states that Eva would otherwise merge: a count of pairs,
+an MSM bucket, a slope taken from the tape or computed. They are comments to
+the compiler.
 
 Where Airbender runs a delegation, an inline asm block, Frama-C sees a
 declaration instead, and its contract states what the delegation reads and

@@ -17,10 +17,10 @@ void mont_to(u256d *r, const u256d *a, const mont_ctx *ctx)
     mont_mul(r, a, &ctx->r2, ctx);
 }
 
-/*@ requires \valid(r) && \valid_read(a) && \valid(ctx) && (r == a || \separated(r, a));
+/*@ requires \valid(r) && \valid_read(a) && mont_ctx_ok(ctx) && (r == a || \separated(r, a));
     requires \separated(r, &ctx->n, &ctx->ninv, &ctx->t, &ctx->hi);
     requires \separated(a, &ctx->t, &ctx->hi);
-    requires \separated(&OnePlain, r, a, ctx);
+    requires \separated(&OnePlain, r) && \separated(&OnePlain, a) && \separated(&OnePlain, ctx);
     assigns *r, ctx->t, ctx->hi, OnePlain; */
 void mont_from(u256d *r, const u256d *a, const mont_ctx *ctx)
 {
@@ -29,7 +29,7 @@ void mont_from(u256d *r, const u256d *a, const mont_ctx *ctx)
 }
 
 /* By 4-bit windows from the top non-zero one. */
-/*@ requires \valid(r) && \valid_read(a) && \valid_read(e) && \valid(ctx);
+/*@ requires \valid(r) && \valid_read(a) && \valid_read(e) && mont_ctx_ok(ctx);
     requires \separated(r, ctx) && \separated(a, &ctx->t, &ctx->hi);
     requires \separated(PowTable + (0 .. 15), &PowAcc, r, a, e, ctx);
     assigns *r, ctx->t, ctx->hi, PowTable[0 .. 15], PowAcc; */
