@@ -1,0 +1,8 @@
+# load, reduce and mul_mod clear and copy limb arrays with memset and memcpy, whose contracts see the memory as bytes,
+# and the mont.h kernels compare a u256d * with a const u256d * as void *: casts the typed memory model rejects.
+# +cast accepts them. modexp.c accesses memory only as uint32_t limbs and u256d digits of them, and as the bytes
+# of the caller's operands: the casts of the warnings are those calls and comparisons.
+-wp-model typed+cast
+# The bit facts of the lemmas at the top of modexp.c and the normalization of norm_shift: CBMC proves them for every
+# value (verify/cbmc/modexp_bits.c), as the provers of WP do not relate a mask or a shift to magnitude.
+-wp-prop=-or_lower_bound,-top_half_nonzero,-asr32_sign,-normalized

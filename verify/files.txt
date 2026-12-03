@@ -7,3 +7,5 @@ blake2f airbender,linux
 blake2s airbender,linux
 mont airbender,linux
 u256_soft linux
+modexp airbender,linux
+mpt_rlp airbender
