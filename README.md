@@ -146,8 +146,11 @@ target of `verify/machdep_rv32.yaml`:
 
 The files are the hashes (`sha256`, `keccak`, `ripemd160`, `blake2f`,
 `blake2s`), the Montgomery arithmetic (`mont`), `u256_soft`, MODEXP
-(`modexp`) and the checks of the witness encodings of the tries
-(`mpt_rlp`, which `mpt.c` includes).
+(`modexp`), the checks of the witness encodings of the tries
+(`mpt_rlp`, which `mpt.c` includes) and the 64-bit division the manifest
+wraps `__udivdi3` and `__umoddi3` onto (`udivdi3`): free of undefined
+behaviour, with loops that end; `tests/platform/division.c` checks its
+quotients against the compiler's.
 
 `modexp` is proved for every operand length up to its 1024-byte cap: the
 division of Knuth's algorithm D, the square-and-multiply of any modulus, the
@@ -198,6 +201,8 @@ A file can give WP more options in `verify/<file>.opts`, with the reason:
   of the delegation's buffers, which the typed memory model of WP cannot
   follow. Eva covers them instead (`verify/eva/blake2s.c`), for every length
   up to four blocks and one byte, at every alignment.
+- `udivdi3.opts`: the bit facts of the normalization of a divisor, which
+  `verify/cbmc/udivdi3_bits.c` proves for every value.
 - `mont.opts`: the `+cast` model, for the comparisons of a `u256d *` with a
   `const u256d *`.
 - `modexp.opts`: the `+cast` model, as for `mont`, and the bit facts of the
@@ -210,9 +215,26 @@ aligned, which the contract cannot state, and that the loop of `mont_init`
 that finds R mod n ends, which takes the arithmetic of the delegation
 (`terminates \false`).
 
-The rest of `mpt.c`, the tries built over the checked nodes, is not proved:
-its safety rests on what the checks establish about each node, which the
-tests of `tests/mpt/` exercise.
+The platform (`platform_airbender.c`) has an Eva harness of its own
+(`verify/eva/platform.c`): the Keccak sponges, of up to two and a half rate
+blocks at every alignment, the permutation, the log bloom, the output and the
+`memcpy` and `memmove` it wraps, short copies of every length below 128 bytes
+and every word alignment of both ends, long ones of six lengths at every
+32-byte alignment of both. Its buffers lie at fixed addresses in RAM, so that
+Eva knows their alignment, with their ends anywhere up to the end of the
+valid range: a source read past its last aligned word, which the code allows
+itself, is an alarm there. The Keccak delegation is a call with a contract,
+as `u256_op` is.
+
+Not verified, and listed so in `verify/eva/platform.unreached`: the tries of
+`mpt.c` built over the checked nodes, whose safety rests on what the checks
+establish about each node, which the tests of `tests/mpt/` exercise; and the
+reader of the input of `platform_airbender.c`, which `tests/platform/input.c`
+exercises. Neither Eva nor WP follows them as they are written (offsets from
+the input through several functions, nodes in one arena behind tagged
+integers, an allocation aligned through an integer), and CBMC does not finish
+on them within hours, even for small inputs. Nor is `platform_linux.c`, the
+test platform under qemu, which the guest never links.
 
 The Verify job of CI runs the Frama-C scripts in the `framac/frama-c:30.0`
 image, and the CBMC one with the `cbmc` of Ubuntu 26.04. Locally:

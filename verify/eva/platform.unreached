@@ -1,0 +1,103 @@
+# The functions of the sources that no entry point of verify/eva/platform.c reaches, as "<file>: function <name>"; each
+# group says why. verify/run_eva.sh fails on any other statement no entry point reaches.
+
+# The checks of the witness encodings: WP proves them (verify/files.txt, mpt_rlp).
+src/mpt_rlp.c: function mpt_account_hashes
+src/mpt_rlp.c: function mpt_are_items
+src/mpt_rlp.c: function mpt_branch_children
+src/mpt_rlp.c: function mpt_is_embedded
+src/mpt_rlp.c: function mpt_is_full_branch
+src/mpt_rlp.c: function mpt_is_plain_branch
+src/mpt_rlp.c: function mpt_item_end
+src/mpt_rlp.c: function mpt_leaf_or_extension
+src/mpt_rlp.c: function mpt_list_items
+src/mpt_rlp.c: function mpt_plain_slot
+src/mpt_rlp.c: function mpt_put_number
+src/mpt_rlp.c: function mpt_skip_hash_or_empty
+src/mpt_rlp.c: function mpt_take_number
+src/mpt_rlp.c: function mpt_validate
+
+# NOT VERIFIED: the tries over the witness nodes, and the platform's side of them. Eva cannot follow their nodes,
+# allocated together in one arena and referred to by tagged integers, and CBMC does not finish on them even for two
+# small nodes; the tests of tests/mpt/ exercise them.
+src/mpt.c: function airbender_mpt_clear
+src/mpt.c: function airbender_mpt_get_account
+src/mpt.c: function airbender_mpt_get_account_fields
+src/mpt.c: function airbender_mpt_get_raw
+src/mpt.c: function airbender_mpt_get_slot
+src/mpt.c: function airbender_mpt_has_root
+src/mpt.c: function airbender_mpt_open
+src/mpt.c: function airbender_mpt_open_storage
+src/mpt.c: function airbender_mpt_root
+src/mpt.c: function airbender_mpt_set_account
+src/mpt.c: function airbender_mpt_set_account_fields
+src/mpt.c: function airbender_mpt_set_raw
+src/mpt.c: function airbender_mpt_set_slot
+src/mpt.c: function mpt_account_key
+src/mpt.c: function mpt_alloc
+src/mpt.c: function mpt_bswap
+src/mpt.c: function mpt_build
+src/mpt.c: function mpt_child
+src/mpt.c: function mpt_children
+src/mpt.c: function mpt_common
+src/mpt.c: function mpt_encode
+src/mpt.c: function mpt_fail
+src/mpt.c: function mpt_finish
+src/mpt.c: function mpt_finish_spliced
+src/mpt.c: function mpt_get
+src/mpt.c: function mpt_index
+src/mpt.c: function mpt_info
+src/mpt.c: function mpt_item_size
+src/mpt.c: function mpt_items
+src/mpt.c: function mpt_keep
+src/mpt.c: function mpt_kept_key
+src/mpt.c: function mpt_key
+src/mpt.c: function mpt_lookup_table
+src/mpt.c: function mpt_lookup_words
+src/mpt.c: function mpt_new
+src/mpt.c: function mpt_new_ext
+src/mpt.c: function mpt_new_leaf
+src/mpt.c: function mpt_nib
+src/mpt.c: function mpt_node
+src/mpt.c: function mpt_node_out_of_order
+src/mpt.c: function mpt_open
+src/mpt.c: function mpt_path_size
+src/mpt.c: function mpt_prepend
+src/mpt.c: function mpt_put_list
+src/mpt.c: function mpt_put_path
+src/mpt.c: function mpt_put_ref
+src/mpt.c: function mpt_ref_hash
+src/mpt.c: function mpt_ref_item
+src/mpt.c: function mpt_ref_node
+src/mpt.c: function mpt_ref_size
+src/mpt.c: function mpt_root
+src/mpt.c: function mpt_set
+src/mpt.c: function mpt_slot_key
+src/mpt.c: function mpt_store32
+src/mpt.c: function mpt_string
+src/mpt.c: function mpt_write
+src/platform_airbender.c: function airbender_mpt_attach
+src/platform_airbender.c: function airbender_mpt_nodes
+src/platform_airbender.c: function mpt_copy
+src/platform_airbender.c: function mpt_hash_edited
+src/platform_airbender.c: function mpt_keccak
+src/platform_airbender.c: function mpt_w_count
+src/platform_airbender.c: function mpt_w_hash
+src/platform_airbender.c: function mpt_w_rlp
+
+# NOT VERIFIED: the reader of the input. Its offsets come from the input and run through several functions, which
+# Eva does not relate; WP cannot follow the alignment of its allocation (through an integer), and CBMC does not
+# finish on an input with a full branch. tests/platform/input.c exercises it.
+src/platform_airbender.c: function airbender_division_hints
+src/platform_airbender.c: function airbender_prehashed_code
+src/platform_airbender.c: function airbender_prehashed_nodes
+src/platform_airbender.c: function airbender_read_prehashed_input
+src/platform_airbender.c: function copy_capacity
+src/platform_airbender.c: function hint_payload
+src/platform_airbender.c: function read_and_hash
+src/platform_airbender.c: function read_full_branch
+src/platform_airbender.c: function read_guest_input
+src/platform_airbender.c: function read_hints
+src/platform_airbender.c: function read_input
+src/platform_airbender.c: function read_list
+src/platform_airbender.c: function read_plain

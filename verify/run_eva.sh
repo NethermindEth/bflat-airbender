@@ -7,7 +7,7 @@
 # A harness with several entry points (functions eva_*) has an analysis per entry point, run in parallel: each must
 # report no alarm, and every statement must be reached by one of them (verify/eva/unreached, a Frama-C plug-in,
 # lists the places each analysis reaches), but for the lines verify/eva/<harness>.unreached names, as
-# "<file>: <the line, trimmed>", each with the reason in a comment above it.
+# "<file>: <the line, trimmed>" or "<file>: function <name>", each with the reason in a comment above it.
 #
 # Usage: verify/run_eva.sh [harness...]
 #   FRAMAC=<frama-c binary>  (default: frama-c)
@@ -30,6 +30,7 @@ JOBS="${JOBS:-$(nproc 2> /dev/null || echo 2)}"
 HARNESSES="
 blake2s airbender,linux
 ec airbender,linux
+platform airbender
 "
 
 # The sources besides the harness and the options of its analyses.
@@ -40,6 +41,13 @@ harness_setup() {
 			# blake2s.c includes its source. The precision lets Eva follow each message length on its own.
 			sources=()
 			options=(-eva-precision 3 -eva-split-limit 300)
+			;;
+		platform)
+			# The buffers of the harness at fixed addresses in RAM (verify/eva/platform.c), and a state per length and
+			# alignment it splits.
+			sources=()
+			options=(-eva-precision 1 -absolute-valid-range 0x4000000-0x400ffff -eva-split-limit 2000
+				-eva-auto-loop-unroll 64 -eva-split-return auto)
 			;;
 		ec)
 			# u256_op by its contract on linux too: run_wp.sh proves that u256_soft.c meets it, and the analysis of
@@ -198,16 +206,18 @@ for r in "${runs[@]}" ; do
 	# names, each with the reason no input of the harness gets there.
 	allowed="verify/eva/${h}.unreached"
 	unreached=$(cat "${work}/${h}.${p}"/*.log | grep "^STMT [a-z]* src/" |
-		awk '$2 == "reached" { r[$3] = 1 } { all[$3] = 1 } END { for (l in all) if (!(l in r)) print l }' |
+		awk '$2 == "reached" { r[$3] = 1 } { all[$3] = $4 } END { for (l in all) if (!(l in r)) print l, all[l] }' |
 		sort -t: -k1,1 -k2,2n -k3,3n |
-		while IFS=: read -r f l c ; do
+		while read -r place fn ; do
+			f=${place%%:*} rest=${place#*:}
+			l=${rest%%:*}
 			text=$(sed -n "${l}p" "${f}" | sed 's/^[[:space:]]*//; s/[[:space:]]*$//')
-			[ -f "${allowed}" ] && grep -qxF "${f}: ${text}" "${allowed}" && continue
-			echo "${f}:${l}:${c}: ${text}"
+			[ -f "${allowed}" ] && grep -qxF -e "${f}: ${text}" -e "${f}: function ${fn}" "${allowed}" && continue
+			echo "${place} (${fn}): ${text}"
 		done)
 	if [ -n "${unreached}" ] ; then
 		printf "%-12s %-10s %-32s FAILED\n" "${h}" "${p}" "(coverage)"
-		echo "${unreached}" | head -200 | sed 's/^/    unreached: /'
+		echo "${unreached}" | sed 's/^/    unreached: /'
 		fail=1
 	else
 		printf "%-12s %-10s %-32s ok\n" "${h}" "${p}" "(coverage)"

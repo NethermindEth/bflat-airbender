@@ -25,6 +25,10 @@ modexp_bits.c:harness_or_lower_bound
 modexp_bits.c:harness_top_half_nonzero
 modexp_bits.c:harness_asr32_sign
 modexp_bits.c:harness_normalized
+udivdi3_bits.c:harness_leading_zeros
+udivdi3_bits.c:harness_top_normalized
+udivdi3_bits.c:harness_divisor_top
+udivdi3_bits.c:harness_low_word
 "
 
 fail=0

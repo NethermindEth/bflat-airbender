@@ -23,6 +23,8 @@ esac
 sources=(keccak sha256 ripemd160 blake2f blake2s ecc modexp ec bn254 bls12 mont "platform_$platform")
 # The u256 delegation exists only on Airbender; elsewhere u256_soft computes its results.
 [ "$platform" = airbender ] || sources+=(u256_soft)
+# The 64-bit division the manifest wraps __udivdi3 and __umoddi3 onto, for the guest only.
+[ "$platform" = airbender ] && sources+=(udivdi3)
 out="$TOP/output/$platform"
 obj="$out/obj"
 mkdir -p "$obj"
