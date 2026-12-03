@@ -33,12 +33,16 @@ void *memset(void *dst, int c, size_t n);
    change what the loop computes. */
 #ifdef __FRAMAC__
 #define UNROLL_FULL
+#define UNROLL_COUNT(n)
 /* Frama-C knows no alignment hint, and no contract of the builtin memcpy: the pointer is the same, the copy is
    memcpy's. */
 #define __builtin_assume_aligned(p, a) ((void *)(p))
 #define __builtin_memcpy memcpy
 #else
 #define UNROLL_FULL _Pragma("clang loop unroll(full)")
+#define UNROLL_PRAGMA(x) _Pragma(#x)
+/* Unrolls the loop that follows n times. */
+#define UNROLL_COUNT(n) UNROLL_PRAGMA(clang loop unroll_count(n))
 #endif
 
 typedef enum
