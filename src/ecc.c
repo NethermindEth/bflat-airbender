@@ -30,7 +30,9 @@ static void from_be(u256d *r, const uint8_t in[32])
     if (((uintptr_t)in & 3) == 0)
     {
         const uint32_t *w = (const uint32_t *)in;
+#ifndef __FRAMAC__
 #pragma clang loop unroll(full)
+#endif
         for (int i = 0; i < 8; i++)
             r->w[i] = rev8(w[7 - i]);
         return;
@@ -77,6 +79,7 @@ static int less(const u256d *a, const u256d *b)
 }
 
 #define MUL(r, x, y) mont_mul((r), (x), (y), f)
+#define SQR(r, x) mont_sqr((r), (x), f)
 #define ADD(r, x, y) mont_add((r), (x), (y), f)
 #define SUB(r, x, y) mont_sub((r), (x), (y), f)
 
@@ -85,14 +88,14 @@ static void jdouble(jpoint *r, const jpoint *p, const curve *cv)
     const mont_ctx *f = &cv->p;
     if (is_zero(&p->z) || is_zero(&p->y))
     {
-        r->z = (u256d){{0}};
+        memset(r, 0, sizeof(*r)); /* infinity, whole: the callers' merged states read x and y */
         return;
     }
     u256d xx, yy, yyyy, zz, s, m, t, x3, y3, z3;
-    MUL(&xx, &p->x, &p->x);
-    MUL(&yy, &p->y, &p->y);
-    MUL(&yyyy, &yy, &yy);
-    MUL(&zz, &p->z, &p->z);
+    SQR(&xx, &p->x);
+    SQR(&yy, &p->y);
+    SQR(&yyyy, &yy);
+    SQR(&zz, &p->z);
 
     MUL(&s, &p->x, &yy);
     ADD(&s, &s, &s);
@@ -102,12 +105,12 @@ static void jdouble(jpoint *r, const jpoint *p, const curve *cv)
     ADD(&m, &m, &xx);
     if (!cv->a_is_zero)
     {
-        MUL(&t, &zz, &zz);
+        SQR(&t, &zz);
         MUL(&t, &t, &cv->a);
         ADD(&m, &m, &t);
     }
 
-    MUL(&x3, &m, &m);
+    SQR(&x3, &m);
     SUB(&x3, &x3, &s);
     SUB(&x3, &x3, &s);
 
@@ -140,8 +143,8 @@ static void jadd(jpoint *r, const jpoint *p, const jpoint *q, const curve *cv)
         return;
     }
     u256d z1z1, z2z2, u1, u2, s1, s2, h, rr, hh, hhh, v, x3, y3, z3, t;
-    MUL(&z1z1, &p->z, &p->z);
-    MUL(&z2z2, &q->z, &q->z);
+    SQR(&z1z1, &p->z);
+    SQR(&z2z2, &q->z);
     MUL(&u1, &p->x, &z2z2);
     MUL(&u2, &q->x, &z1z1);
     MUL(&t, &q->z, &z2z2);
@@ -154,17 +157,17 @@ static void jadd(jpoint *r, const jpoint *p, const jpoint *q, const curve *cv)
         if (equal(&s1, &s2))
             jdouble(r, p, cv);
         else
-            r->z = (u256d){{0}};
+            memset(r, 0, sizeof(*r)); /* infinity, whole: the callers' merged states read x and y */
         return;
     }
 
     SUB(&h, &u2, &u1);
     SUB(&rr, &s2, &s1);
-    MUL(&hh, &h, &h);
+    SQR(&hh, &h);
     MUL(&hhh, &hh, &h);
     MUL(&v, &u1, &hh);
 
-    MUL(&x3, &rr, &rr);
+    SQR(&x3, &rr);
     SUB(&x3, &x3, &hhh);
     SUB(&x3, &x3, &v);
     SUB(&x3, &x3, &v);
@@ -191,7 +194,8 @@ static void double_mul(jpoint *r, const u256d *u1, const u256d *u2, const jpoint
     g.z = cv->p.one;
     jadd(&gq, &g, q, cv);
 
-    acc.z = (u256d){{0}};
+    /* Infinity, x and y as well: no doubling of it reads them, but no analysis follows which states have z = 0. */
+    memset(&acc, 0, sizeof(acc));
     for (int i = 255; i >= 0; i--)
     {
         jdouble(&acc, &acc, cv);
@@ -223,7 +227,7 @@ static void to_affine(u256d *x, u256d *y, const jpoint *p, const curve *cv)
     const mont_ctx *f = &cv->p;
     u256d zinv, zinv2, zinv3;
     inverse(&zinv, &p->z, f);
-    MUL(&zinv2, &zinv, &zinv);
+    SQR(&zinv2, &zinv);
     MUL(&zinv3, &zinv2, &zinv);
     MUL(x, &p->x, &zinv2);
     MUL(y, &p->y, &zinv3);
@@ -319,8 +323,8 @@ static int on_curve(const u256d *x, const u256d *y, const curve *cv)
 {
     const mont_ctx *f = &cv->p;
     u256d lhs, rhs, t;
-    MUL(&lhs, y, y);
-    MUL(&rhs, x, x);
+    SQR(&lhs, y);
+    SQR(&rhs, x);
     MUL(&rhs, &rhs, x);
     MUL(&t, &cv->a, x);
     ADD(&rhs, &rhs, &t);
@@ -391,14 +395,24 @@ static ec_scratch EcScratch = {.bit255 = {{0, 0, 0, 0, 0, 0, 0, 0x80000000u}}};
 /* Tells the compiler that two words are apart. The Montgomery operations test their operands for aliasing, as the
    delegation's must differ; told, the compiler drops the tests it cannot fold by itself, such as of the scratch, which
    it sees only through ec_scratch_base, against a point's coordinates. */
+#ifndef __FRAMAC__
 #define APART(a, b) __builtin_assume((const void *)(a) != (const void *)(b))
+#else
+/* For the analysis, what the compiler is told is checked: a false assumption would be undefined behaviour. */
+/*@ requires a != b;
+    assigns \nothing; */
+static void apart(const void *a, const void *b);
+#define APART(a, b) apart((a), (b))
+#endif
 
 /* EcScratch through a pointer the compiler cannot see through: it stays in a register, and each word is an offset
    from it rather than an address formed again at every use. */
 static inline __attribute__((always_inline)) ec_scratch *ec_scratch_base(void)
 {
     ec_scratch *k = &EcScratch;
+#ifndef __FRAMAC__
     __asm__("" : "+r"(k));
+#endif
     return k;
 }
 
@@ -419,7 +433,7 @@ static void jdouble0(jpoint *r, const jpoint *p, const mont_ctx *f)
     APART(l, &r->y);
     APART(l, &r->z);
     MUL(&r->z, &r->z, &r->y);
-    MUL(s, &r->y, &r->y);
+    SQR(s, &r->y);
 
     /* x / 2 mod p is x >> 1, plus (p + 1) / 2 when x is odd; it stays below p. */
     uint32_t odd = r->x.w[0] & 1;
@@ -431,12 +445,12 @@ static void jdouble0(jpoint *r, const jpoint *p, const mont_ctx *f)
     MUL(l, l, &r->x);
 
     MUL(&r->y, &r->x, s);
-    MUL(&r->x, l, l);
+    SQR(&r->x, l);
     SUB(&r->x, &r->x, &r->y);
     SUB(&r->x, &r->x, &r->y);
     SUB(&r->y, &r->y, &r->x);
     MUL(&r->y, &r->y, l);
-    MUL(s, s, s);
+    SQR(s, s);
     SUB(&r->y, &r->y, s);
 }
 
@@ -488,7 +502,7 @@ static inline __attribute__((always_inline)) int jadd_affine(jpoint *r, const ap
         MUL(&k->az, &r->z, zinv);
         z = &k->az;
     }
-    MUL(z12, z, z);
+    SQR(z12, z);
     MUL(h, &q->x, z12);
     MUL(rr, &q->y, z12);
     MUL(rr, rr, z);
@@ -508,12 +522,12 @@ static inline __attribute__((always_inline)) int jadd_affine(jpoint *r, const ap
     if (zr)
         *zr = *h;
     MUL(&r->z, &r->z, h);
-    MUL(h2, h, h);
+    SQR(h2, h);
     MUL(h3, h2, h);
     /* t = x h^2 replaces x, which nothing else reads. */
     MUL(&r->x, &r->x, h2);
     /* x3 = rr^2 - h^3 - 2t, formed in h2. */
-    MUL(h2, rr, rr);
+    SQR(h2, rr);
     SUB(h2, h2, h3);
     SUB(h2, h2, &r->x);
     SUB(h2, h2, &r->x);
@@ -554,8 +568,8 @@ static __attribute__((noinline)) void jadd_jacobian(jpoint *r, const jpoint *q, 
     }
     ec_scratch *k = ec_scratch_base();
     u256d *z22 = &k->s, *z12 = &k->z12, *h = &k->h, *rr = &k->rr, *h2 = &k->h2, *h3 = &k->h3;
-    MUL(z22, &q->z, &q->z);
-    MUL(z12, &r->z, &r->z);
+    SQR(z22, &q->z);
+    SQR(z12, &r->z);
     /* u1 and s1 replace x and y: (u1, s1, z1 z2) is the same point as r. */
     MUL(&r->x, &r->x, z22);
     MUL(h, &q->x, z12);
@@ -575,12 +589,12 @@ static __attribute__((noinline)) void jadd_jacobian(jpoint *r, const jpoint *q, 
         return;
     }
     MUL(&r->z, &r->z, h);
-    MUL(h2, h, h);
+    SQR(h2, h);
     MUL(h3, h2, h);
     /* t = u1 h^2 replaces x. */
     MUL(&r->x, &r->x, h2);
     /* x3 = rr^2 - h^3 - 2t, formed in h2. */
-    MUL(h2, rr, rr);
+    SQR(h2, rr);
     SUB(h2, h2, h3);
     SUB(h2, h2, &r->x);
     SUB(h2, h2, &r->x);
@@ -597,17 +611,17 @@ static void sqr_n(u256d *r, const u256d *a, int k, const mont_ctx *f)
 {
     if (r != a)
         *r = *a;
-    while (k-- > 0)
-        MUL(r, r, r);
+    for (; k > 0; k--)
+        SQR(r, r);
 }
 
 /* x223 = a^(2^223 - 1), x22 and x2 alongside: the common prefix of libsecp256k1's field chains. */
 static void chain_x223(u256d *x223, u256d *x22, u256d *x2, const u256d *a, const mont_ctx *f)
 {
     u256d x3, x6, x9, x11, x44, x88, x176, x220;
-    MUL(x2, a, a);
+    SQR(x2, a);
     MUL(x2, x2, a);
-    MUL(&x3, x2, x2);
+    SQR(&x3, x2);
     MUL(&x3, &x3, a);
     sqr_n(&x6, &x3, 3, f);
     MUL(&x6, &x6, &x3);
@@ -714,7 +728,7 @@ static void glv_init(const curve *cv)
         }
         else
             zinv = inv;
-        MUL(&zinv2, &zinv, &zinv);
+        SQR(&zinv2, &zinv);
         MUL(&zinv3, &zinv2, &zinv);
         MUL(&Glv.g[i].x, &pts[i].x, &zinv2);
         MUL(&Glv.g[i].y, &pts[i].y, &zinv3);
@@ -791,9 +805,15 @@ static void wnaf(int8_t digits[MaxDigits], const u256d *s, int w)
         uint32_t bits = s->w[limb] >> offset;
         if (offset + now > 32)
             bits |= s->w[limb + 1] << (32 - offset);
-        int32_t word = (int32_t)(bits & ((1u << now) - 1)) + (int32_t)carry;
-        carry = ((uint32_t)word >> (w - 1)) & 1;
-        word -= (int32_t)(carry << w);
+        /* The window's low bit differs from the carry, so adding the carry only sets that bit: the window is odd. */
+        int32_t word = (int32_t)((bits & ((1u << now) - 1)) >> 1) * 2 + 1;
+        if (word >= 1 << (w - 1))
+        {
+            word -= 1 << w;
+            carry = 1;
+        }
+        else
+            carry = 0;
         digits[bit] = (int8_t)word;
         bit += now;
     }
@@ -816,7 +836,7 @@ static void add_affine_term(jpoint *acc, int *inf, const apoint *table, const ap
         if (zinv)
         {
             u256d zinv2, zinv3;
-            MUL(&zinv2, zinv, zinv);
+            SQR(&zinv2, zinv);
             MUL(&zinv3, &zinv2, zinv);
             MUL(&acc->x, &q->x, &zinv2);
             MUL(&acc->y, &q->y, &zinv3);
@@ -858,7 +878,7 @@ static void glv_double_mul(jpoint *r, const u256d *u1, const u256d *u2, const jp
     jpoint twice, ai;
     jdouble0(&twice, rp, f);
     apoint d_ge = {twice.x, twice.y};
-    MUL(&c2, &twice.z, &twice.z);
+    SQR(&c2, &twice.z);
     MUL(&c3, &c2, &twice.z);
     MUL(&tr[0].x, &rp->x, &c2);
     MUL(&tr[0].y, &rp->y, &c3);
@@ -877,7 +897,7 @@ static void glv_double_mul(jpoint *r, const u256d *u1, const u256d *u2, const jp
     {
         if (i < EntriesR - 2)
             MUL(&zs, &zs, &zr[i + 1]);
-        MUL(&zs2, &zs, &zs);
+        SQR(&zs2, &zs);
         MUL(&zs3, &zs2, &zs);
         MUL(&tr[i].x, &tr[i].x, &zs2);
         MUL(&tr[i].y, &tr[i].y, &zs3);
@@ -896,7 +916,9 @@ static void glv_double_mul(jpoint *r, const u256d *u1, const u256d *u2, const jp
     int top = MaxDigits - 1;
     while (top >= 0 && !d[0][top] && !d[1][top] && !d[2][top] && !d[3][top])
         top--;
+    /* Zeros under inf, which the additions overwrite: no analysis follows which states have inf set. */
     jpoint acc;
+    memset(&acc, 0, sizeof(acc));
     int inf = 1;
     for (int i = top; i >= 0; i--)
     {
@@ -953,11 +975,11 @@ static void recover_r(recovery *it, const uint8_t msg[32], const uint8_t sig[64]
 
     u256d xm, alpha, beta, check;
     mont_to(&xm, &x, f);
-    MUL(&alpha, &xm, &xm);
+    SQR(&alpha, &xm);
     MUL(&alpha, &alpha, &xm);
     ADD(&alpha, &alpha, &cv->b);
     field_sqrt(&beta, &alpha, f);
-    MUL(&check, &beta, &beta);
+    SQR(&check, &beta);
     if (!equal(&check, &alpha))
         return;
     u256d plain;
@@ -1043,7 +1065,7 @@ static void recover_output(const recovery *it, uint8_t output[64], const curve *
 {
     const mont_ctx *f = &cv->p;
     u256d qx, qy, zinv2, zinv3;
-    MUL(&zinv2, &it->p.z, &it->p.z);
+    SQR(&zinv2, &it->p.z);
     MUL(&zinv3, &zinv2, &it->p.z);
     MUL(&qx, &it->p.x, &zinv2);
     MUL(&qy, &it->p.y, &zinv3);
@@ -1139,7 +1161,11 @@ static apoint MsmBucket[MsmMaxBuckets];
 static jpoint MsmSpill[MsmUnhintedBuckets];
 static uint8_t MsmFilled[MsmMaxBuckets];
 static uint16_t MsmStamp[MsmUnhintedBuckets];
-static uint32_t MsmBatch[MsmBatchSize];
+/* The term and bucket of each addition of a batch, and whether the term's digit is negative: arrays of their own, which
+   Eva follows element by element where it would mix the fields of an array of structures. */
+static uint16_t MsmBatchTerm[MsmBatchSize], MsmBatchBucket[MsmBatchSize];
+static uint8_t MsmBatchNegative[MsmBatchSize];
+_Static_assert(MsmTerms <= 0xffff && MsmMaxBuckets <= 0xffff, "a batch entry holds any term and bucket");
 static u256d MsmDen[MsmBatchSize], MsmPrefix[MsmBatchSize];
 static u256d VerifyS[VerifyBatch], VerifyPrefix[VerifyBatch];
 
@@ -1161,7 +1187,7 @@ static void affine_double(apoint *p, const mont_ctx *f)
     u256d zi, zi2;
     jdouble0(&t, &t, f);
     field_inverse(&zi, &t.z, f);
-    MUL(&zi2, &zi, &zi);
+    SQR(&zi2, &zi);
     MUL(&p->x, &t.x, &zi2);
     MUL(&zi2, &zi2, &zi);
     MUL(&p->y, &t.y, &zi2);
@@ -1179,22 +1205,23 @@ static inline __attribute__((always_inline)) const u256d *msm_y(uint32_t i, int 
 
 /* Adds the batch's terms into their affine buckets. acc is the product of the denominators; walking back, acc times
    the product of those before k is 1 / den_k. */
-static void msm_flush(uint32_t batch, const u256d *product, int buckets, const mont_ctx *f)
+static void msm_flush(uint32_t batch, const u256d *product, const mont_ctx *f)
 {
     u256d acc;
     field_inverse(&acc, product, f);
-    for (uint32_t k = batch; k-- > 0;)
+    for (uint32_t left = batch; left > 0; left--)
     {
-        uint32_t code = MsmBatch[k], i = code >> 6, j = code & 63;
-        int d = MsmDigits[j][i];
-        apoint *a = &MsmBucket[j * (uint32_t)buckets + (uint32_t)(d < 0 ? -d : d) - 1];
+        uint32_t k = left - 1, i = MsmBatchTerm[k], b = MsmBatchBucket[k];
+        /* For Eva: each bucket on its own, as in msm_fill. */
+        /*@ split b; */
+        apoint *a = &MsmBucket[b];
         u256d inv, lambda, x3, t, ny;
-        const u256d *y = msm_y(i, d < 0, &ny, f);
+        const u256d *y = msm_y(i, MsmBatchNegative[k], &ny, f);
         MUL(&inv, &acc, &MsmPrefix[k]);
         MUL(&acc, &acc, &MsmDen[k]);
         SUB(&lambda, y, &a->y);
         MUL(&lambda, &lambda, &inv);
-        MUL(&x3, &lambda, &lambda);
+        SQR(&x3, &lambda);
         SUB(&x3, &x3, &a->x);
         SUB(&x3, &x3, &MsmBase[i].x);
         SUB(&t, &a->x, &x3);
@@ -1218,14 +1245,19 @@ static void msm_fill(uint32_t terms, int digits, int buckets, const mont_ctx *f)
     memset(MsmStamp, 0, sizeof(MsmStamp[0]) * count);
     for (uint32_t b = 0; b < count; b++)
         MsmSpill[b].z = (u256d){{0}};
-    u256d acc = f->one, ny;
+    /* ny zero before a negative digit writes it: no analysis follows which of ny and the base msm_y points to. */
+    u256d acc = f->one, ny = {{0}};
     for (uint32_t i = 0; i < terms; i++)
         for (int j = 0; j < digits; j++)
         {
+            /* The magnitude tested, not d: what bounds the bucket below is that it is not 0. */
             int d = MsmDigits[j][i];
-            if (!d)
+            uint32_t m = (uint32_t)(d < 0 ? -d : d);
+            if (!m)
                 continue;
-            uint32_t b = (uint32_t)j * (uint32_t)buckets + (uint32_t)(d < 0 ? -d : d) - 1;
+            uint32_t b = (uint32_t)j * (uint32_t)buckets + m - 1;
+            /* For Eva: each bucket on its own, so that the operations in place on it see one place, not several. */
+            /*@ split b; */
             apoint *a = &MsmBucket[b];
             if (!MsmFilled[b])
             {
@@ -1264,17 +1296,20 @@ static void msm_fill(uint32_t terms, int digits, int buckets, const mont_ctx *f)
             MsmStamp[b] = stamp;
             u256_op(&MsmPrefix[batch], &acc, U256_MEMCOPY);
             MUL(&acc, &acc, den);
-            MsmBatch[batch++] = i << 6 | (uint32_t)j;
-            if (batch == MsmBatchSize)
+            MsmBatchTerm[batch] = (uint16_t)i;
+            MsmBatchBucket[batch] = (uint16_t)b;
+            MsmBatchNegative[batch++] = d < 0;
+            /* >= for Eva, which then knows the count below MsmBatchSize after it; it never exceeds it. */
+            if (batch >= MsmBatchSize)
             {
-                msm_flush(batch, &acc, buckets, f);
+                msm_flush(batch, &acc, f);
                 batch = 0;
                 stamp++;
                 acc = f->one;
             }
         }
     if (batch)
-        msm_flush(batch, &acc, buckets, f);
+        msm_flush(batch, &acc, f);
 }
 
 field_hints FieldHints;
@@ -1326,12 +1361,12 @@ static __attribute__((noinline)) int affine_double_hinted(apoint *p, const mont_
     if (u256_op(&p->y, &HintZero, U256_EQ))
         return 0;
     u256d num, den, lam, x3;
-    MUL(&num, &p->x, &p->x);
+    SQR(&num, &p->x);
     ADD(&den, &num, &num);
     ADD(&num, &num, &den);
     ADD(&den, &p->y, &p->y);
     const u256d *l = slope(&lam, &num, &den, f);
-    MUL(&x3, l, l);
+    SQR(&x3, l);
     SUB(&x3, &x3, &p->x);
     SUB(&x3, &x3, &p->x);
     SUB(&p->x, &p->x, &x3);
@@ -1358,7 +1393,7 @@ static inline __attribute__((always_inline)) int affine_add_hinted(apoint *a, co
     }
     SUB(&dy, qy, &a->y);
     const u256d *l = slope(&lam, &dy, &den, f);
-    MUL(&x3, l, l);
+    SQR(&x3, l);
     SUB(&x3, &x3, &a->x);
     SUB(&x3, &x3, qx);
     SUB(&a->x, &a->x, &x3);
@@ -1375,16 +1410,21 @@ static void msm_fill_hinted(uint32_t terms, int digits, int buckets, const mont_
 {
     uint32_t count = (uint32_t)digits * (uint32_t)buckets;
     memset(MsmFilled, 0, count);
-    u256d ny, zero = {{0}};
+    /* ny zero before the first negative digit writes it, as in msm_fill. */
+    u256d ny = {{0}}, zero = {{0}};
     for (uint32_t i = 0; i < terms; i++)
     {
         int negated = 0;
         for (int j = 0; j < digits; j++)
         {
+            /* The magnitude tested, not d: what bounds the bucket below is that it is not 0. */
             int d = MsmDigits[j][i];
-            if (!d)
+            uint32_t m = (uint32_t)(d < 0 ? -d : d);
+            if (!m)
                 continue;
-            uint32_t b = (uint32_t)j * (uint32_t)buckets + (uint32_t)(d < 0 ? -d : d) - 1;
+            uint32_t b = (uint32_t)j * (uint32_t)buckets + m - 1;
+            /* For Eva: each bucket on its own, so that the operations in place on it see one place, not several. */
+            /*@ split b; */
             apoint *a = &MsmBucket[b];
             /* A term's negative digits share one negation. */
             const u256d *y = &MsmBase[i].y;
@@ -1414,15 +1454,22 @@ static void msm_fill_hinted(uint32_t terms, int digits, int buckets, const mont_
    down, both sums affine. */
 static int msm_sum_hinted(int digits, int buckets, int c, const mont_ctx *f)
 {
+    /* At infinity, whole: no analysis follows that x and y are read only once z is set. */
     jpoint acc, tj;
-    acc.z = (u256d){{0}};
+    memset(&acc, 0, sizeof(acc));
+    /* For Eva: the windows and their buckets taken together, not one by one: they only read the buckets. */
+    /*@ loop unroll 0; */
     for (int j = digits - 1; j >= 0; j--)
     {
         if (!is_zero(&acc.z))
             for (int k = 0; k < c; k++)
                 jdouble0(&acc, &acc, f);
+        /* Zeros until has_running and has_total are set: no analysis follows which states have them set. */
         apoint running, total;
+        memset(&running, 0, sizeof(running));
+        memset(&total, 0, sizeof(total));
         int has_running = 0, has_total = 0;
+        /*@ loop unroll 0; */
         for (int b = buckets - 1; b >= 0; b--)
         {
             const apoint *q = &MsmBucket[j * buckets + b];
@@ -1473,7 +1520,10 @@ int ec_hinted_glv_mul(u256d *rx, u256d *ry, const u256d *px, const u256d *py, co
         Multiples = 8 /* p, 3p, .. 15p */
     };
     apoint table[2][Multiples], two, acc;
-    u256d zero = {{0}}, ny;
+    /* Zeros under infinity, which the first term overwrites, and in ny before a negative digit writes it: no analysis
+       follows which states have infinity set, or which of ny and the table qy points to. */
+    memset(&acc, 0, sizeof(acc));
+    u256d zero = {{0}}, ny = {{0}};
     table[0][0].x = *px;
     table[0][0].y = *py;
     two = table[0][0];
@@ -1532,7 +1582,6 @@ int ec_hinted_glv_mul(u256d *rx, u256d *ry, const u256d *px, const u256d *py, co
 static int msm_is_infinity(uint32_t terms, const curve *cv)
 {
     const mont_ctx *f = &cv->p;
-    u256d zero = {{0}};
     int c = terms < 32 ? 4 : terms < 128 ? 5 : terms < 512 ? 6 : MsmUnhintedWindow;
     if (FieldHints.active)
     {
@@ -1559,8 +1608,13 @@ static int msm_is_infinity(uint32_t terms, const curve *cv)
         for (int j = 0; j < digits; j++)
         {
             int32_t v = (int32_t)(window_bits(&MsmScalar[i], j * c, c) + carry);
-            carry = v > buckets;
-            MsmDigits[j][i] = (int16_t)(carry ? v - (1 << c) : v);
+            carry = 0;
+            if (v > buckets)
+            {
+                v -= 1 << c;
+                carry = 1;
+            }
+            MsmDigits[j][i] = (int16_t)v;
         }
     }
     if (FieldHints.active)
@@ -1570,17 +1624,22 @@ static int msm_is_infinity(uint32_t terms, const curve *cv)
     }
     msm_fill(terms, digits, buckets, f);
 
+    /* At infinity, whole, as the sums below. */
     jpoint acc;
-    acc.z = zero;
+    memset(&acc, 0, sizeof(acc));
+    /* For Eva: the windows and their buckets taken together, not one by one: they only read the buckets. */
+    /*@ loop unroll 0; */
     for (int j = digits - 1; j >= 0; j--)
     {
         if (!is_zero(&acc.z))
             for (int k = 0; k < c; k++)
                 jdouble0(&acc, &acc, f);
         /* sum b * bucket[b - 1] as a running sum from the top bucket down. */
+        /* At infinity, whole: no analysis follows that x and y are read only once z is set. */
         jpoint running, total;
-        running.z = zero;
-        total.z = zero;
+        memset(&running, 0, sizeof(running));
+        memset(&total, 0, sizeof(total));
+        /*@ loop unroll 0; */
         for (int b = buckets - 1; b >= 0; b--)
         {
             const apoint *q = &MsmBucket[j * buckets + b];

@@ -1,0 +1,4 @@
+(library
+ (name unreached)
+ (flags :standard -open Frama_c_kernel)
+ (libraries frama-c.kernel frama-c-eva.core))

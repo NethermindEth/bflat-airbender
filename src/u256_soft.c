@@ -93,7 +93,7 @@ uint32_t u256_op(u256d *a, const u256d *b, uint32_t op)
         flag = carry ? (uint32_t)c : 0;
     }
 
-    /*@ loop invariant 0 <= i <= 8;
+    /*@ loop invariant 0 <= i <= 8 && \initialized(&a->w[0 .. i - 1]);
         loop assigns i, a->w[0 .. 7];
         loop variant 8 - i; */
     for (int i = 0; i < 8; i++)
