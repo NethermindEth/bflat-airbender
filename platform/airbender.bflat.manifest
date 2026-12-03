@@ -3,7 +3,7 @@
   "schema": 2,
   "name": "airbender",
   "version": "1.0.0",
-  "description": "The ZKsync Airbender v3 platform: an RV32IM guest in a 4 MiB ROM",
+  "description": "The ZKsync Airbender v3 platform: an RV32IM guest with 4 MiB of code and 4 MiB of ROM data",
   "note": "Airbender proves RV32IM (no A, no C, no F or D), traps on any misaligned access, and v3 proves only the unsigned RV32M instructions. Every value below was measured on the Nethermind stateless guest (NethermindEth/bflat-riscv64#66), cycles on the heaviest mainnet block 26118845.",
   "ilc": {"defines": ["ZKVM_AIRBENDER"]},
   "codegen": {
@@ -21,14 +21,14 @@
       },
       {
         "value": "JitNoUnalignedAccess=1",
-        "note": "Airbender traps on any misaligned load or store, but testing every access as SP1 does (JitRiscV64StrictAlign) doubles the code, which the 4 MiB ROM cannot hold. The JIT instead expands byte-wise the accesses flagged unaligned and those whose constant offset alone breaks the alignment, and trusts the alignment of every base."
+        "note": "Airbender traps on any misaligned load or store, but testing every access as SP1 does (JitRiscV64StrictAlign) doubles the code, which the 4 MiB of code space cannot hold. The JIT instead expands byte-wise the accesses flagged unaligned and those whose constant offset alone breaks the alignment, and trusts the alignment of every base."
       },
       "JitRiscV64StrictAlign=0",
       {"value": "JitObjectStackAllocation=1", "when": {"optimize": true}},
       {
         "value": "JitForceInlineMaxIL=200",
         "when": {"optimize": true},
-        "note": "A callee marked AggressiveInlining with more than 0x200 (512) bytes of IL is judged like any other: -1.4% cycles over 0xC0, for 165 KB of the ROM; 0x300 buys nothing more. The ZisK caps of JitObjectStackAllocationSize and JitExtDefaultPolicyMax* stay at their defaults: on rv32 every inlined 64-bit operation takes twice the code."
+        "note": "A callee marked AggressiveInlining with more than 0x200 (512) bytes of IL is judged like any other: -1.4% cycles over 0xC0, for 165 KB of code; 0x300 buys nothing more. The ZisK caps of JitObjectStackAllocationSize and JitExtDefaultPolicyMax* stay at their defaults: on rv32 every inlined 64-bit operation takes twice the code."
       },
       {
         "value": "RiscV64ElideLeafRaSave=1",
@@ -72,7 +72,7 @@
       {
         "value": "JitZkNoNullChecks=1",
         "when": {"optimize": true},
-        "note": "The ROM sits at address 0 and reading it never faults, so a null check probe checks nothing: -0.2% cycles."
+        "note": "The ROM data space sits at address 0 and reading it never faults, so a null check probe checks nothing: -0.2% cycles."
       },
       {
         "value": "JitZkInitLocallocOnly=1",
@@ -89,9 +89,13 @@
   "link": {
     "ld": [
       {
+        "value": "--no-check-sections",
+        "note": "The code and the data the image holds share the addresses of the ROM, in Airbender's two spaces (airbender.ld): the linker would take that for an overlap."
+      },
+      {
         "value": "--defsym=AIRBENDER_ROM_EH=1",
         "when": {"eh": "unwind"},
-        "note": "The image keeps its unwind tables at the end of the ROM: airbender.ld then bounds the image with them, so a guest they push past the ROM fails to link rather than at run time."
+        "note": "The image keeps its unwind tables at the end of the ROM data space: airbender.ld then bounds the data with them, so a guest they push past the ROM fails to link rather than at run time."
       }
     ]
   },
@@ -112,15 +116,28 @@
         {
           "value": "--remove-eh",
           "when": {"eh": "failfast"},
-          "note": "Drops .eh_frame, .eh_frame_hdr and .dotnet_eh_table, which is exactly what the unwinder reads. airbender.ld places them at the end of the ROM, so the flat image loses them too. Only when the build trades exception handling for size."
+          "note": "Drops .eh_frame, .eh_frame_hdr and .dotnet_eh_table, which is exactly what the unwinder reads. airbender.ld places them at the end of the ROM data space, so <output>.bin loses them too. Only when the build trades exception handling for size."
         }
       ],
       "note": "The native code carries what Airbender cannot run: FENCE, which it rejects (a single hart has nothing to order), and the signed RV32M instructions, which v3 does not prove; the JIT emits neither for managed code. Airbender's transpiler also decodes the whole .text before the run and rejects any SYSTEM encoding it does not know: the ebreak with which the JIT ends a call to a noreturn helper, musl's ecalls, and the read of vlenb (0xc22) in the runtime's libunwind become UNIMP (csrrw x0, cycle, x0), which it takes as an illegal instruction. The guest reaches none of them."
     },
     {
       "tool": "flat_image",
-      "args": ["--suffix", ".bin"],
-      "note": "The flat ROM image that Airbender loads, beside the ELF."
+      "args": [
+        "--suffix", ".bin",
+        "--section", ".rom_head",
+        "--section", ".rodata",
+        "--section", ".modules",
+        "--section", ".init_array",
+        "--section", ".fini_array",
+        "--section", ".got",
+        "--section", ".data",
+        "--section", ".tdata",
+        "--section", ".eh_frame_hdr",
+        "--section", ".eh_frame",
+        "--section", ".dotnet_eh_table"
+      ],
+      "note": "The ROM data that Airbender serves loads from, beside the ELF: the data space of airbender.ld, without the code, which has its own space."
     },
     {
       "tool": "flat_image",
@@ -149,7 +166,7 @@
       "guest_subst"
     ],
     "flags": ["no-atomics", "noos", "no-console"],
-    "note": "The unwind tables take about half a MiB of the ROM of a large guest: build it with --remove-eh to route every exception to its ZkvmThrow handler instead. No JitZkBumpAddr: the rv32 guest keeps the allocation helper call, which it was validated with.",
+    "note": "The unwind tables take about a third of a MiB of the ROM data space of a large guest: build it with --remove-eh to route every exception to its ZkvmThrow handler instead. No JitZkBumpAddr: the rv32 guest keeps the allocation helper call, which it was validated with.",
     "linker_script": "airbender.ld",
     "entry": "airbender_entry.o"
   }
