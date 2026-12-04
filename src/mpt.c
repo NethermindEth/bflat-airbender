@@ -30,6 +30,18 @@
 #include <stddef.h>
 #include <stdint.h>
 
+/* The loop pragmas, as zkvm.h has them, for a reader without it. */
+#ifndef UNROLL_FULL
+#ifdef __FRAMAC__
+#define UNROLL_FULL
+#define UNROLL_COUNT(n)
+#else
+#define UNROLL_FULL _Pragma("clang loop unroll(full)")
+#define UNROLL_PRAGMA(x) _Pragma(#x)
+#define UNROLL_COUNT(n) UNROLL_PRAGMA(clang loop unroll_count(n))
+#endif
+#endif
+
 enum
 {
     MptOk = 0,
@@ -172,13 +184,13 @@ static inline __attribute__((always_inline)) void mpt_load32(uint32_t h[8], cons
     const uint32_t *w = (const uint32_t *)(p - m);
     if (m == 0)
     {
-#pragma clang loop unroll(full)
+UNROLL_FULL
         for (int i = 0; i < 8; i++)
             h[i] = w[i];
         return;
     }
     uint32_t lo = 8 * m, hi = 32 - lo, cur = w[0];
-#pragma clang loop unroll(full)
+UNROLL_FULL
     for (int i = 0; i < 8; i++)
     {
         uint32_t next = w[i + 1];
@@ -198,14 +210,14 @@ static inline __attribute__((always_inline)) void mpt_store32(uint8_t *p, const 
     uint32_t *w = (uint32_t *)(p - m);
     if (m == 0)
     {
-#pragma clang loop unroll(full)
+UNROLL_FULL
         for (int i = 0; i < 8; i++)
             w[i] = h[i];
         return;
     }
     uint32_t lo = 8 * m, hi = 32 - lo, mask = (1u << lo) - 1;
     w[0] = (w[0] & mask) | (h[0] << lo);
-#pragma clang loop unroll(full)
+UNROLL_FULL
     for (int i = 1; i < 8; i++)
         w[i] = (h[i - 1] >> hi) | (h[i] << lo);
     w[8] = (w[8] & ~mask) | (h[7] >> hi);
@@ -1336,7 +1348,7 @@ static inline void mpt_load_address(uint32_t pre[8], const uint8_t *address)
     if (((uintptr_t)address & 3) == 0)
     {
         const uint32_t *w = (const uint32_t *)address;
-#pragma clang loop unroll(full)
+UNROLL_FULL
         for (int i = 0; i < 5; i++)
             pre[i] = w[i];
     }
@@ -1358,7 +1370,7 @@ static const uint8_t *mpt_account_key(const uint8_t *address)
 static const uint8_t *mpt_slot_key(const uint32_t *index)
 {
     uint32_t pre[8];
-#pragma clang loop unroll(full)
+UNROLL_FULL
     for (int i = 0; i < 8; i++)
         pre[i] = mpt_bswap(index[7 - i]);
     return mpt_key(pre, 32);
@@ -1430,7 +1442,7 @@ int airbender_mpt_get_account_fields(void *trie, const uint8_t *address, uint32_
     mpt_load32(out + 10, at + 1);
     mpt_load32(out + 18, at + 34);
     uint32_t storage = 0, code = 0;
-#pragma clang loop unroll(full)
+UNROLL_FULL
     for (int i = 0; i < 8; i++)
     {
         storage |= out[10 + i] ^ MptEmptyRoot[i];
@@ -1491,7 +1503,7 @@ int airbender_mpt_get_slot(void *trie, const uint32_t *index, uint32_t *value)
 {
     const uint8_t *v;
     uint32_t len;
-#pragma clang loop unroll(full)
+UNROLL_FULL
     for (int i = 0; i < 8; i++)
         value[i] = 0;
     int e = mpt_get(trie, mpt_slot_key(index), &v, &len);

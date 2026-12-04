@@ -2,6 +2,7 @@
  * The I/O half for running a guest as a Linux process (qemu-riscv32, or natively for tests):
  * the input is stdin, the public output is printed as hex, and a failure is an exit status.
  */
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <unistd.h>
@@ -14,8 +15,20 @@ void read_input(const uint8_t **buf_ptr, size_t *buf_size)
     uint8_t *buf = malloc(cap);
     for (;;)
     {
-        if (len == cap)
-            buf = realloc(buf, cap *= 2);
+        if (buf && len == cap)
+        {
+            uint8_t *grown = cap <= SIZE_MAX / 2 ? realloc(buf, cap * 2) : NULL;
+            if (grown)
+                cap *= 2;
+            else
+                free(buf);
+            buf = grown;
+        }
+        if (!buf)
+        {
+            fprintf(stderr, "read_input: out of memory\n");
+            _exit(100);
+        }
         ssize_t got = read(0, buf + len, cap - len);
         if (got <= 0)
             break;

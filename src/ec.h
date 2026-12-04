@@ -102,7 +102,7 @@ bool pt_is_inf(const point *p, int d);
 void pt_set_affine(point *p, int d);
 bool pt_on_curve(const point *p, int d);
 bool pt_load(point *p, const uint8_t *in, int d, bool swap);
-void pt_store(uint8_t *out, const point *p, int d, bool swap);
+void pt_store(uint8_t *out, const point *p, int d);
 void pt_frob(point *r, const point *p, bool inverse);
 
 /* The most pairs pairing_add_batch takes. */

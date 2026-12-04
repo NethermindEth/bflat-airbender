@@ -826,7 +826,11 @@ PT_OP bool pt_hint(fp *r, uint32_t n)
     if (n != 8)
         return pw_take(r);
     if (FieldHints.next == FieldHints.end)
+    {
+        /* r is written either way, as pw_take writes it: no analysis follows that a caller reads it only on true. */
+        memset(r, 0, sizeof(*r));
         return false;
+    }
     u256_op(digit(r, 0), FieldHints.next++, U256_MEMCOPY);
     return limbs_cmp(r->l, C->p.l, 8) < 0;
 }
@@ -849,6 +853,8 @@ PT_OP void pt_slope(fp2 *lam, const fp2 *num, const fp2 *den, int d, uint32_t n)
     bool ok = true;
     for (int j = 0; j < d; j++)
         ok &= pt_hint(&lam->c[j], n);
+    /* For Eva: a tape that ran out leaves lam unwritten, which only the test of ok tells from a full one. */
+    /*@ split ok; */
     if (ok)
     {
         fp2 t;
@@ -896,17 +902,15 @@ PT_OP void pt_dbl_affine_in(point *r, const point *p, int d, uint32_t n)
     pt_chord(r, p, &p->x, &lam, d, n);
 }
 
-NOINLINE static bool pt_dbl_hinted(point *r, const point *p, int d);
-
 PT_OP void pt_add_affine_in(point *r, const point *p, const point *q, int d, uint32_t n)
 {
     fp2 num, den, lam;
     pt_fsub(&den, &q->x, &p->x, d, n);
     if (pt_fzero(&den, d, n))
     {
-        /* Equal points are rare: the doubling stays out of line. */
+        /* Equal points are rare: the doubling stays out of line, and pt_dbl takes the affine one for p. */
         if (pt_feq(&p->y, &q->y, d, n))
-            pt_dbl_hinted(r, p, d);
+            pt_dbl(r, p, d);
         else
             pt_set_inf(r);
         return;
@@ -1054,13 +1058,14 @@ static inline uint32_t scalar_bit(const uint8_t *k, size_t klen, size_t i)
 /*
  * The digits of the big-endian k, least significant first, for a double-and-add loop: its non-adjacent form (-1, 0
  * or 1, no two adjacent non-zero) when that saves additions net of the extra step a longer form takes, else its
- * bits. Returns the digit count, at most 8 klen + 1, the top digit 1; none for k = 0.
+ * bits. Returns the digit count, at most 8 klen + 1, the top digit 1; none for k = 0. dg holds 8 klen + 1 digits.
  */
 static int scalar_digits(int8_t *dg, const uint8_t *k, size_t klen)
 {
     int naf_len = 0, naf_weight = 0, bin_len = 0, bin_weight = 0;
     uint32_t carry = 0;
-    for (size_t i = 0; i < 8 * klen || carry; i++)
+    /* A carry past the top bit ends at digit 8 klen, so that is the last; a pass with no carry writes a 0. */
+    for (size_t i = 0; i <= 8 * klen; i++)
     {
         uint32_t bit = scalar_bit(k, klen, i), v = bit + carry;
         int8_t z = 0;
@@ -1104,14 +1109,11 @@ void pt_mul(point *r, const point *p, const uint8_t *k, size_t klen, int d)
 {
     int8_t dg[8 * MaxScalarBytes + 1];
     int n = scalar_digits(dg, k, klen);
-    if (n == 0)
-    {
-        pt_set_inf(r);
-        return;
-    }
-    point base = *p, neg, acc = *p;
+    /* From infinity, as pt_mul2: k = 0, no digits, leaves it, and the first step costs two tests. */
+    point base = *p, neg, acc;
     pt_neg(&neg, p, d);
-    for (int i = n - 2; i >= 0; i--)
+    pt_set_inf(&acc);
+    for (int i = n - 1; i >= 0; i--)
     {
         pt_dbl(&acc, &acc, d);
         if (dg[i])
@@ -1219,7 +1221,7 @@ bool pt_load(point *p, const uint8_t *in, int d, bool swap)
     return true;
 }
 
-void pt_store(uint8_t *out, const point *p, int d, bool swap)
+void pt_store(uint8_t *out, const point *p, int d)
 {
     uint32_t fb = 4 * C->n;
     point a = *p;
@@ -1229,10 +1231,7 @@ void pt_store(uint8_t *out, const point *p, int d, bool swap)
         return;
     const fp2 *coord[2] = {&a.x, &a.y};
     for (int i = 0; i < 2 * d; i++)
-    {
-        int c = d == 2 && swap ? 1 - i % 2 : i % 2;
-        fp_to_be(out + i * fb, &coord[i / d]->c[d == 1 ? 0 : c]);
-    }
+        fp_to_be(out + i * fb, &coord[i / d]->c[d == 1 ? 0 : i % 2]);
 }
 
 /*
@@ -1355,7 +1354,7 @@ typedef struct
     fp2 c[3]; /* c[0] + c[1] v + c[2] v^2 */
 } fp6;
 
-#define W(i) ((i) % 2 ? 3 + (i) / 2 : (i) / 2)
+#define W(i) ((i) / 2 + 3 * ((i) % 2))
 
 static inline fp6 *fp12_even(const fp12 *a)
 {
@@ -1495,7 +1494,11 @@ TOWER void fp6_mul_1_n(fp6 *r, const fp6 *a, const fp2 *b1, uint32_t n)
     r->c[1] = c1;
     r->c[2] = c2;
 }
-BY_LIMBS(fp6_mul_1, (fp6 *r, const fp6 *a, const fp2 *b1), r, a, b1)
+/* Only BLS12-381, of 12 limbs, has the M-type twist that takes it. */
+static NOINLINE void fp6_mul_112(fp6 *r, const fp6 *a, const fp2 *b1)
+{
+    fp6_mul_1_n(r, a, b1, 12);
+}
 
 /*
  * A line through points of the twist, evaluated at the G1 point p: cy y_P + cx x_P w + c0 w^3 on a D-type twist and
@@ -1521,7 +1524,7 @@ TOWER void fp12_mul_line_n(fp12 *f, const line *l, uint32_t n)
     {
         /* L0 = c0 + (cx x_P) v, L1 = (cy y_P) v */
         fp6_mul_01(&a, x, &l->c0, &l->x);
-        fp6_mul_1(&b, y, &l->y);
+        fp6_mul_112(&b, y, &l->y);
         fp2_add_n(&sum, &l->x, &l->y, n);
         fp6_mul_01(&s, &s, &l->c0, &sum);
     }
@@ -1693,10 +1696,11 @@ typedef struct
 } line_coef;
 static struct
 {
-    const curve *of; /* 0 until its lines are whole */
     fp2 x, y;
     line_coef lines[LineCacheLines];
 } LineCache[LineCachePoints];
+/* The curve of each place's lines, 0 until they are whole. Apart from them, so that the places hold numbers only. */
+static const curve *LineCacheOf[LineCachePoints];
 static uint32_t LineCacheNext;
 /* Where miller_dbl and miller_add leave the coefficients of the line they make, when it is set. */
 static line_coef *LineOut;
@@ -1983,6 +1987,7 @@ void pairing_add_batch(fp12 *f, const point *g1, const point *g2, int count)
     int k = 0;
     for (int i = 0; i < count; i++)
     {
+        /*@ split k; */
         if (pt_is_inf(&g1[i], 1) || pt_is_inf(&g2[i], 2))
             continue;
         pa[k] = g1[i];
@@ -1995,34 +2000,32 @@ void pairing_add_batch(fp12 *f, const point *g1, const point *g2, int count)
     }
     if (k == 0)
         return;
-    /* The kept lines of each pair's G2 point, or a place to keep them in. */
-    const line_coef *kept[PairingBatch];
-    line_coef *keep[PairingBatch];
+    /* For Eva: each count of pairs on its own, so that the per-pair arrays below are whole up to it. */
+    /*@ split k; */
+    /* Each pair's lines in the cache: those of its G2 point, kept there before (cached), or a place to keep them. */
+    line_coef *lines[PairingBatch];
+    bool cached[PairingBatch];
     int slot[PairingBatch], at[PairingBatch];
     uint32_t used = 0;
     _Static_assert(PairingBatch <= LineCachePoints && LineCachePoints <= 32, "a cache slot per active pair");
     for (int j = 0; j < k; j++)
     {
-        kept[j] = 0;
         at[j] = 0;
-        for (int e = 0; e < LineCachePoints; e++)
-        {
-            if (LineCache[e].of == C && fq_eq(&LineCache[e].x, &qa[j].x, 2) && fq_eq(&LineCache[e].y, &qa[j].y, 2))
-            {
-                kept[j] = LineCache[e].lines;
-                used |= 1u << e;
-                break;
-            }
-        }
-        if (!kept[j])
+        int e = 0;
+        while (e < LineCachePoints &&
+               !(LineCacheOf[e] == C && fq_eq(&LineCache[e].x, &qa[j].x, 2) && fq_eq(&LineCache[e].y, &qa[j].y, 2)))
+            e++;
+        cached[j] = e < LineCachePoints;
+        if (e == LineCachePoints)
         {
             do
-                slot[j] = (int)(LineCacheNext++ % LineCachePoints);
-            while (used & (1u << slot[j]));
-            used |= 1u << slot[j];
-            LineCache[slot[j]].of = 0;
-            keep[j] = LineCache[slot[j]].lines;
+                e = (int)(LineCacheNext++ % LineCachePoints);
+            while (used & (1u << e));
+            LineCacheOf[e] = 0;
         }
+        used |= 1u << e;
+        slot[j] = e;
+        lines[j] = LineCache[e].lines;
     }
     if (Pw.state == PwFresh)
         pw_open();
@@ -2044,12 +2047,12 @@ void pairing_add_batch(fp12 *f, const point *g1, const point *g2, int count)
             fp12_mul(&acc, &acc, &acc);
         for (int j = 0; j < k; j++)
         {
-            if (kept[j])
+            if (cached[j])
             {
-                line_apply(&acc, &kept[j][at[j]++], &pa[j]);
+                line_apply(&acc, &lines[j][at[j]++], &pa[j]);
                 continue;
             }
-            LineOut = &keep[j][at[j]++];
+            LineOut = &lines[j][at[j]++];
             miller_dbl(&l, &t[j], &pa[j]);
             fp12_mul_line(&acc, &l);
         }
@@ -2057,12 +2060,12 @@ void pairing_add_batch(fp12 *f, const point *g1, const point *g2, int count)
         {
             for (int j = 0; j < k; j++)
             {
-                if (kept[j])
+                if (cached[j])
                 {
-                    line_apply(&acc, &kept[j][at[j]++], &pa[j]);
+                    line_apply(&acc, &lines[j][at[j]++], &pa[j]);
                     continue;
                 }
-                LineOut = &keep[j][at[j]++];
+                LineOut = &lines[j][at[j]++];
                 miller_add(&acc, &t[j], dg[i] > 0 ? &qa[j] : &qn[j], &pa[j]);
             }
             if (merge)
@@ -2075,19 +2078,19 @@ void pairing_add_batch(fp12 *f, const point *g1, const point *g2, int count)
     {
         for (int j = 0; j < k; j++)
         {
-            if (kept[j])
+            if (cached[j])
             {
-                line_apply(&acc, &kept[j][at[j]++], &pa[j]);
-                line_apply(&acc, &kept[j][at[j]++], &pa[j]);
+                line_apply(&acc, &lines[j][at[j]++], &pa[j]);
+                line_apply(&acc, &lines[j][at[j]++], &pa[j]);
                 continue;
             }
             point q1, q2;
             pt_frob(&q1, &qa[j], false);
             pt_frob(&q2, &q1, false);
             pt_neg(&q2, &q2, 2);
-            LineOut = &keep[j][at[j]++];
+            LineOut = &lines[j][at[j]++];
             miller_add(&acc, &t[j], &q1, &pa[j]);
-            LineOut = &keep[j][at[j]++];
+            LineOut = &lines[j][at[j]++];
             miller_add(&acc, &t[j], &q2, &pa[j]);
         }
     }
@@ -2095,11 +2098,11 @@ void pairing_add_batch(fp12 *f, const point *g1, const point *g2, int count)
     /* The lines are whole: the places taken now hold their points. */
     for (int j = 0; j < k; j++)
     {
-        if (!kept[j])
+        if (!cached[j])
         {
             LineCache[slot[j]].x = qa[j].x;
             LineCache[slot[j]].y = qa[j].y;
-            LineCache[slot[j]].of = C;
+            LineCacheOf[slot[j]] = C;
         }
     }
     fp12_mul(f, f, &acc);

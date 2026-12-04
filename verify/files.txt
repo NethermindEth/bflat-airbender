@@ -9,3 +9,4 @@ mont airbender,linux
 u256_soft linux
 modexp airbender,linux
 mpt_rlp airbender
+udivdi3 airbender,linux

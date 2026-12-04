@@ -45,6 +45,7 @@ enum
     terminates \true;
     exits \false;
     assigns a->w[0 .. 7] \from a->w[0 .. 7], b->w[0 .. 7], op;
+    ensures \initialized(&a->w[0 .. 7]);
     ensures \result == 0 || \result == 1; */
 #if defined(AIRBENDER) && !defined(__FRAMAC__)
 /* Inline, as the delegation itself is one instruction: a call would cost several times it. */

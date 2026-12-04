@@ -76,7 +76,7 @@ static zkvm_status add(const uint8_t *p1, const uint8_t *p2, uint8_t *result, in
     if (!load(&a, p1, d, false) || !load(&b, p2, d, false))
         return ZKVM_EFAIL;
     pt_add(&a, &a, &b, d);
-    pt_store(result, &a, d, false);
+    pt_store(result, &a, d);
     return ZKVM_EOK;
 }
 
@@ -114,7 +114,7 @@ static zkvm_status msm(const uint8_t *pairs, size_t num_pairs, uint8_t *result, 
             }
         }
     }
-    pt_store(result, &acc, d, false);
+    pt_store(result, &acc, d);
     return ZKVM_EOK;
 }
 
@@ -142,6 +142,8 @@ zkvm_status zkvm_bls12_pairing(const uint8_t *pairs, size_t num_pairs, bool *ver
         {
             point p[PairingBatch], q[PairingBatch];
             int count = num_pairs - i < PairingBatch ? (int)(num_pairs - i) : PairingBatch;
+            /* For Eva: each count on its own, so that the points loaded below are whole up to it. */
+            /*@ split count; */
             for (int j = 0; j < count; j++)
             {
                 const uint8_t *in = pairs + 288 * (i + j);
@@ -411,7 +413,7 @@ zkvm_status zkvm_bls12_map_fp_to_g1(const uint8_t field_element[48], uint8_t res
         return ZKVM_EFAIL;
     map_to_curve(&p, &u, 1);
     pt_mul(&p, &p, HEff, sizeof(HEff), 1);
-    pt_store(result, &p, 1, false);
+    pt_store(result, &p, 1);
     return ZKVM_EOK;
 }
 
@@ -445,7 +447,7 @@ zkvm_status zkvm_bls12_map_fp2_to_g2(const uint8_t field_element[96], uint8_t re
         return ZKVM_EFAIL;
     map_to_curve(&p, &u, 2);
     clear_cofactor_g2(&p, &p);
-    pt_store(result, &p, 2, false);
+    pt_store(result, &p, 2);
     return ZKVM_EOK;
 }
 

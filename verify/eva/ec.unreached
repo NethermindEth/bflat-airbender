@@ -1,0 +1,18 @@
+# The lines of the sources that no entry point of verify/eva/ec.c reaches, as "<file>: <the line, trimmed>"; each
+# group says why. verify/run_eva.sh fails on any other line no entry point reaches.
+
+# The windows of an MSM wider than 4 bits, which the window crosses a word in, and the choice of them: 32 terms and
+# more, ten signatures of verify_batch, where the harness takes two to keep the analysis short.
+src/ecc.c: bits |= k->w[limb + 1] << (32 - offset);
+src/ecc.c: int c = terms < 32 ? 4 : terms < 128 ? 5 : terms < 512 ? 6 : MsmUnhintedWindow;
+
+# A batch of the MSM full before its terms end: more than MsmBatchSize additions, from three signatures on.
+src/ecc.c: msm_flush(batch, &acc, f);
+src/ecc.c: batch = 0;
+src/ecc.c: stamp++;
+src/ecc.c: acc = f->one;
+
+# mont_mul into its second operand alone: modexp.c does it, which WP proves, the curves do not.
+src/mont.h: const u256d *t = a;
+src/mont.h: a = b;
+src/mont.h: b = t;

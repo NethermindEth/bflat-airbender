@@ -106,7 +106,10 @@ enum
 static int wnaf(int8_t naf[NafMax], uint32_t k[5])
 {
     int len = 0;
-    while (k[0] | k[1] | k[2] | k[3] | k[4])
+    /* Zeros past len: the readers take only digits below it, but no analysis relates the two; a few stores. */
+    memset(naf, 0, NafMax);
+    /* The bound holds for the halves of GLV, below 2^129; it keeps naf in bounds for any k. */
+    while (len < NafMax && (k[0] | k[1] | k[2] | k[3] | k[4]))
     {
         int dg = 0;
         if (k[0] & 1)
@@ -266,7 +269,7 @@ zkvm_status zkvm_bn254_g1_add(const uint8_t p1[64], const uint8_t p2[64], uint8_
     if (!load_g1(&a, p1) || !load_g1(&b, p2))
         return ZKVM_EFAIL;
     pt_add(&a, &a, &b, 1);
-    pt_store(result, &a, 1, false);
+    pt_store(result, &a, 1);
     return ZKVM_EOK;
 }
 
@@ -277,7 +280,7 @@ zkvm_status zkvm_bn254_g1_mul(const uint8_t point_in[64], const uint8_t scalar[3
     if (!load_g1(&a, point_in))
         return ZKVM_EFAIL;
     g1_mul_glv(&a, &a, scalar);
-    pt_store(result, &a, 1, false);
+    pt_store(result, &a, 1);
     return ZKVM_EOK;
 }
 
@@ -295,6 +298,8 @@ zkvm_status zkvm_bn254_pairing(const uint8_t *pairs, size_t num_pairs, bool *ver
         {
             point p[PairingBatch], q[PairingBatch];
             int count = num_pairs - i < PairingBatch ? (int)(num_pairs - i) : PairingBatch;
+            /* For Eva: each count on its own, so that the points loaded below are whole up to it. */
+            /*@ split count; */
             for (int j = 0; j < count; j++)
             {
                 const uint8_t *in = pairs + 192 * (i + j);

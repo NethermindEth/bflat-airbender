@@ -151,13 +151,16 @@ target of `verify/machdep_rv32.yaml`:
 |--------|----------------|
 | `verify/check_acsl.py` | Every file parses under Frama-C, and every function it defines, the static inline ones of its headers included, has a contract |
 | `verify/run_wp.sh` | WP with RTE guards proves every goal of every file: the contracts, the loop invariants, and the absence of out-of-bounds accesses, signed overflows, bad shifts and other undefined behaviour |
-| `verify/run_eva.sh` | Eva runs the harnesses of `verify/eva/` with no alarm, for the functions WP cannot follow |
+| `verify/run_eva.sh` | Eva runs the harnesses of `verify/eva/` with no alarm, reaching every statement, for the code WP cannot follow |
 | `verify/run_cbmc.sh` | CBMC proves, for every value, the bit facts that the WP proofs take as given (`verify/cbmc/`) |
 
 The files are the hashes (`sha256`, `keccak`, `ripemd160`, `blake2f`,
 `blake2s`), the Montgomery arithmetic (`mont`), `u256_soft`, MODEXP
-(`modexp`) and the checks of the witness encodings of the tries
-(`mpt_rlp`, which `mpt.c` includes).
+(`modexp`), the checks of the witness encodings of the tries
+(`mpt_rlp`, which `mpt.c` includes) and the 64-bit division the manifest
+wraps `__udivdi3` and `__umoddi3` onto (`udivdi3`): free of undefined
+behaviour, with loops that end; `tests/platform/division.c` checks its
+quotients against the compiler's.
 
 `modexp` is proved for every operand length up to its 1024-byte cap: the
 division of Knuth's algorithm D, the square-and-multiply of any modulus, the
@@ -166,6 +169,27 @@ hinted inverse, whose reads of the hint tape stay within it
 (`field_tape_ok` in `u256.h`). `mpt_rlp` is proved for any bytes of any length
 an int holds: the check of a witness node, of a full or plain branch, and the
 decoding of an account and of a slot, read only the bytes they are given.
+
+The elliptic-curve code (`ec.c`, `bn254.c`, `bls12.c` and `ecc.c`) reads a
+field element as limbs and as the operands of the delegation alike, which the
+typed model of WP cannot follow, so Eva covers it instead
+(`verify/eva/ec.c`): every entry point on any input bytes, with no hint tape
+or with any, with up to five pairs or items where it takes a count (two
+signatures for the batch verification), and called any number of times in a
+row, so that what it keeps from one call to the next (the lines of the last
+G2 points, the tables of G) is in every state earlier calls can leave. Each
+entry point is an analysis of its own. None may report an alarm, which
+includes a call of the delegation with operands or an operation its contract
+does not allow; on linux too, the analysis takes `u256_op` by that contract,
+which `u256_soft.c` is proved to meet. Together they must reach every
+statement: `verify/eva/unreached`, a Frama-C plug-in that `run_eva.sh`
+builds, lists the statements each analysis reaches. The exceptions are the
+lines in `verify/eva/ec.unreached`, each with its reason: the MSM paths that
+only batches of more signatures than the two of the harness take, and a case
+of `mont_mul` that only `modexp.c` uses. The `split` annotations in the
+sources keep apart states that Eva would otherwise merge: a count of pairs,
+an MSM bucket, a slope taken from the tape or computed. They are comments to
+the compiler.
 
 Where Airbender runs a delegation, an inline asm block, Frama-C sees a
 declaration instead, and its contract states what the delegation reads and
@@ -187,6 +211,8 @@ A file can give WP more options in `verify/<file>.opts`, with the reason:
   of the delegation's buffers, which the typed memory model of WP cannot
   follow. Eva covers them instead (`verify/eva/blake2s.c`), for every length
   up to four blocks and one byte, at every alignment.
+- `udivdi3.opts`: the bit facts of the normalization of a divisor, which
+  `verify/cbmc/udivdi3_bits.c` proves for every value.
 - `mont.opts`: the `+cast` model, for the comparisons of a `u256d *` with a
   `const u256d *`.
 - `modexp.opts`: the `+cast` model, as for `mont`, and the bit facts of the
@@ -199,9 +225,26 @@ aligned, which the contract cannot state, and that the loop of `mont_init`
 that finds R mod n ends, which takes the arithmetic of the delegation
 (`terminates \false`).
 
-The rest of `mpt.c`, the tries built over the checked nodes, is not proved:
-its safety rests on what the checks establish about each node, which the
-tests of `tests/mpt/` exercise.
+The platform (`platform_airbender.c`) has an Eva harness of its own
+(`verify/eva/platform.c`): the Keccak sponges, of up to two and a half rate
+blocks at every alignment, the permutation, the log bloom, the output and the
+`memcpy` and `memmove` it wraps, short copies of every length below 128 bytes
+and every word alignment of both ends, long ones of six lengths at every
+32-byte alignment of both. Its buffers lie at fixed addresses in RAM, so that
+Eva knows their alignment, with their ends anywhere up to the end of the
+valid range: a source read past its last aligned word, which the code allows
+itself, is an alarm there. The Keccak delegation is a call with a contract,
+as `u256_op` is.
+
+Not verified, and listed so in `verify/eva/platform.unreached`: the tries of
+`mpt.c` built over the checked nodes, whose safety rests on what the checks
+establish about each node, which the tests of `tests/mpt/` exercise; and the
+reader of the input of `platform_airbender.c`, which `tests/platform/input.c`
+exercises. Neither Eva nor WP follows them as they are written (offsets from
+the input through several functions, nodes in one arena behind tagged
+integers, an allocation aligned through an integer), and CBMC does not finish
+on them within hours, even for small inputs. Nor is `platform_linux.c`, the
+test platform under qemu, which the guest never links.
 
 The Verify job of CI runs the Frama-C scripts in the `framac/frama-c:30.0`
 image, and the CBMC one with the `cbmc` of Ubuntu 26.04. Locally:

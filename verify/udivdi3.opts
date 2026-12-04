@@ -1,0 +1,3 @@
+# The bit facts of leading_zeros and of the normalized divisor of divide_64: CBMC proves them for every value
+# (verify/cbmc/udivdi3_bits.c), as the provers of WP do not relate a shift to magnitude.
+-wp-prop=-zeros_bound,-normalized,-top_normalized,-divisor_top,-low_word

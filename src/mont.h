@@ -41,8 +41,13 @@ MONT_INLINE u256d *mont_hi(const mont_ctx *ctx)
     return (u256d *)&ctx->hi;
 }
 
+/*@ // A context the operations read, and whose scratch, t and hi, they write through the const pointer they take.
+    predicate mont_ctx_ok(mont_ctx *ctx) =
+        \valid_read(ctx) && \valid((u256d *)&ctx->t) && \valid((u256d *)&ctx->hi);
+*/
+
 /* *v -= n when that does not borrow, or unconditionally when `wrapped` says *v overflowed. */
-/*@ requires \valid(v) && \valid(ctx) && \separated(v, &ctx->n, &ctx->t);
+/*@ requires \valid(v) && mont_ctx_ok(ctx) && \separated(v, &ctx->n, &ctx->t);
     assigns *v, ctx->t; */
 MONT_INLINE void mont_reduce_once(u256d *v, uint32_t wrapped, const mont_ctx *ctx)
 {
@@ -62,7 +67,7 @@ MONT_INLINE void mont_reduce_once(u256d *v, uint32_t wrapped, const mont_ctx *ct
 /* r = a * b * R^-1 mod n, for a, b < n. r may alias a or b. */
 /* With m = lo(ab) * n^-1 mod R, m*n has the low half of ab, so (ab - mn) / R = hi(ab) - hi(mn): a
    difference in (-n, n) that needs no carry from the low halves. hi(ab) is formed in r itself. */
-/*@ requires \valid(r) && \valid_read(a) && \valid_read(b) && \valid(ctx);
+/*@ requires \valid(r) && \valid_read(a) && \valid_read(b) && mont_ctx_ok(ctx);
     requires (r == a || \separated(r, a)) && (r == b || \separated(r, b)) && (a == b || \separated(a, b));
     requires \separated(r, &ctx->n, &ctx->ninv, &ctx->t, &ctx->hi);
     requires \separated(a, &ctx->t, &ctx->hi) && \separated(b, &ctx->t, &ctx->hi);
@@ -94,8 +99,36 @@ MONT_INLINE void mont_mul(u256d *r, const u256d *a, const u256d *b, const mont_c
         u256_op(r, &ctx->n, borrow);
 }
 
+/* r = a^2, mont_mul of a by itself: its contract asks no more of the two operands than that each is the other, which
+   a pointer that may be one of several places (a hint or a value of its own) meets without telling which. r may be a. */
+/*@ requires \valid(r) && \valid_read(a) && mont_ctx_ok(ctx);
+    requires r == a || \separated(r, a);
+    requires \separated(r, &ctx->n, &ctx->ninv, &ctx->t, &ctx->hi);
+    requires \separated(a, &ctx->t, &ctx->hi);
+    assigns *r, ctx->t, ctx->hi; */
+MONT_INLINE void mont_sqr(u256d *r, const u256d *a, const mont_ctx *ctx)
+{
+    /* As mont_mul with b = a: a square in place needs a copy. */
+    const u256d *b = a;
+    if (r == a)
+    {
+        u256_op(mont_hi(ctx), a, U256_MEMCOPY);
+        b = mont_hi(ctx);
+    }
+    u256_op(mont_t(ctx), a, U256_MEMCOPY);
+    u256_op(mont_t(ctx), b, U256_MUL_LOW);
+    u256_op(mont_t(ctx), &ctx->ninv, U256_MUL_LOW);
+    u256_op(mont_t(ctx), &ctx->n, U256_MUL_HIGH);
+    if (r != a)
+        u256_op(r, a, U256_MEMCOPY);
+    u256_op(r, b, U256_MUL_HIGH);
+    uint32_t borrow = u256_op(r, mont_t(ctx), U256_SUB);
+    if (borrow)
+        u256_op(r, &ctx->n, borrow);
+}
+
 /* r = a + b mod n and r = a - b mod n, for a, b < n. r may alias a or b. */
-/*@ requires \valid(r) && \valid_read(a) && \valid_read(b) && \valid(ctx);
+/*@ requires \valid(r) && \valid_read(a) && \valid_read(b) && mont_ctx_ok(ctx);
     requires (r == a || \separated(r, a)) && (r == b || \separated(r, b)) && (a == b || \separated(a, b));
     requires \separated(r, &ctx->n, &ctx->ninv, &ctx->t, &ctx->hi);
     requires \separated(a, &ctx->t, &ctx->hi) && \separated(b, &ctx->t, &ctx->hi);
@@ -120,7 +153,7 @@ MONT_INLINE void mont_add(u256d *r, const u256d *a, const u256d *b, const mont_c
     mont_reduce_once(r, wrapped, ctx);
 }
 
-/*@ requires \valid(r) && \valid_read(a) && \valid_read(b) && \valid(ctx);
+/*@ requires \valid(r) && \valid_read(a) && \valid_read(b) && mont_ctx_ok(ctx);
     requires (r == a || \separated(r, a)) && (r == b || \separated(r, b)) && (a == b || \separated(a, b));
     requires \separated(r, &ctx->n, &ctx->ninv, &ctx->t, &ctx->hi);
     requires \separated(a, &ctx->t, &ctx->hi) && \separated(b, &ctx->t, &ctx->hi);
@@ -140,7 +173,7 @@ MONT_INLINE void mont_sub(u256d *r, const u256d *a, const u256d *b, const mont_c
 }
 
 /* Into the domain (a < n) and out of it. */
-/*@ requires \valid(r) && \valid_read(a) && \valid(ctx) && (r == a || \separated(r, a));
+/*@ requires \valid(r) && \valid_read(a) && mont_ctx_ok(ctx) && (r == a || \separated(r, a));
     requires \separated(r, &ctx->n, &ctx->ninv, &ctx->r2, &ctx->t, &ctx->hi);
     requires \separated(a, &ctx->r2, &ctx->t, &ctx->hi);
     assigns *r, ctx->t, ctx->hi; */
