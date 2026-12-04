@@ -13,10 +13,19 @@ The platform (`platform/`, see the manifest format in bflat-riscv64's
   x10-x25 through the EXIT_SEQUENCE the Airbender tooling looks for; failure
   writes the cycle CSR, which no circuit satisfies) and `zkvm_platform_write`
   (the quasi-UART of the non-determinism CSR).
-- `airbender.ld`: the memory map. The ROM at address 0 holds the image, 4 MiB
-  in v3; the link fails if the image, with its unwind tables unless the
-  build passes `--remove-eh`, does not fit. The tables come last in the ROM,
-  after the load copy of the RAM block.
+- `airbender.ld`: the memory map. Airbender v3 decodes the instructions from
+  `<output>.text` and serves the loads below the ROM bound from
+  `<output>.bin`, each its own 4 MiB space at address 0. The code takes the
+  whole instruction space; `.rodata`, the load copy of the RAM block and the
+  unwind tables take the data space over the same addresses, so neither
+  takes room from the other. The link fails if either does not fit, the
+  data with its unwind tables unless the build passes `--remove-eh`. The
+  tables come after the load copy of the RAM block, and the index of them,
+  `.eh_frame_hdr`, at the top of the data space, above all of the code: the
+  linker sorts it by each function's offset from it, which follows the
+  addresses only from one side. The data space also holds a copy of the exit
+  sequence at its address in the code, from which Airbender takes the PC a
+  finished run ends on.
 - `airbender.bflat.manifest`: the platform manifest. The modules of bflat it
   requires, the ISA (no C, A, F or D), the RyuJIT options (unsigned RV32M only,
   no unaligned access, the zkVM tuning measured on the Nethermind guest), the
@@ -29,9 +38,10 @@ The platform (`platform/`, see the manifest format in bflat-riscv64's
   ELF32 image.
 
 The image keeps its unwind tables, so a `throw` is dispatched to its `catch`
-and `finally` blocks. They take about half a MiB of the ROM of a large
-guest: build it with `--remove-eh` to drop them, and a `throw` then goes to
-the guest's `ZkvmThrow` handler or exits the guest.
+and `finally` blocks. They take about a third of a MiB of the data space of a
+large guest, none of the code's: build it with `--remove-eh` to drop them,
+and a `throw` then goes to the guest's `ZkvmThrow` handler or exits the
+guest.
 
 `libairbender.a`, with its manifest `libairbender.bflat.manifest`, supplies
 what the guest reaches through `__Internal` P/Invokes
