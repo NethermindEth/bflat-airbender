@@ -11,7 +11,11 @@
  * earlier versions have 2 MiB (circuit_defs/<machine>/src/lib.rs
  * MAX_ROM_SIZE), and the simulator does not bound it. AIRBENDER_ROM_SIZE
  * defaults to the v3 limit so an image that would not prove fails to link,
- * its unwind tables included unless the build drops them (--remove-eh).
+ * or, for the packed unwind tables that end it, fails bflat's post-link step.
+ *
+ * The unwind tables are linked to run from RAM, and the ROM holds them packed
+ * (patch_elf --pack-eh): a guest reads them only to dispatch an exception, so
+ * eh.c unpacks them the first time the runtime looks a frame up.
  *
  * v3 also proves only the unsigned RV32M instructions. The JIT leaves the
  * signed ones out of managed code (JitRiscVUnsignedMulDiv); for the native
@@ -35,8 +39,9 @@ MEMORY {
 PHDRS {
   text PT_LOAD FLAGS(5);
   rodata PT_LOAD FLAGS(4);
-  eh PT_LOAD FLAGS(4);
+  ehpack PT_LOAD FLAGS(4);
   data PT_LOAD FLAGS(6);
+  eh PT_LOAD FLAGS(6);
   tls PT_TLS;
 }
 
@@ -145,6 +150,30 @@ SECTIONS
   . = ALIGN(8);
   PROVIDE(_global_pointer = .);
 
+  /* The unwind tables: .eh_frame_hdr, the index the unwinder searches,
+   * .eh_frame and the EH clauses of the managed code. They run from RAM, which
+   * nothing fills at start-up: patch_elf --pack-eh (see the platform manifest)
+   * packs them into .eh_pack, keeps them out of the flat image, and eh.c
+   * unpacks them here the first time the runtime looks a frame up. Linked
+   * here, the addresses in them are the ones they are read at. pal/eh's
+   * synthetic program headers report .eh_frame_hdr as PT_GNU_EH_FRAME. */
+  .eh_frame_hdr : ALIGN(16) {
+    __eh_ram_start = .;
+    __eh_frame_hdr_start = .;
+    KEEP(*(.eh_frame_hdr))
+    __eh_frame_hdr_end = .;
+  } >ram :eh
+
+  .eh_frame : ALIGN(8) {
+    KEEP(*(.eh_frame .eh_frame.*))
+  } >ram :eh
+
+  .dotnet_eh_table : ALIGN(8) {
+    KEEP(*(.dotnet_eh_table))
+    . = ALIGN(8);
+    __eh_ram_end = .;
+  } >ram :eh
+
   /* The stack sits above .bss, growing down towards it; the heap takes the
    * rest of RAM above the stack. */
   . = ALIGN(16);
@@ -161,42 +190,28 @@ SECTIONS
 
   _end = .;
 
-  /* The unwind tables come last in the ROM, after the load copy of the RAM
-   * block, so --remove-eh (patch_elf, see the platform manifest) drops them
-   * from the end of the flat image rather than leaving a hole in it. pal/eh's
-   * synthetic program headers report .eh_frame_hdr as PT_GNU_EH_FRAME. The
-   * address is explicit: the ROM region places by VMA, and the load copy
-   * has none there. They come after every other section: the TLS segment
-   * would take them in between .tdata and .tbss, and objcopy would place them
-   * by its load address; and a NOLOAD section after them would join their
-   * segment. */
-  .eh_frame_hdr ALIGN(LOADADDR(.tdata) + SIZEOF(.tdata), 8) : {
-    __eh_frame_hdr_start = .;
-    KEEP(*(.eh_frame_hdr))
-    __eh_frame_hdr_end = .;
-  } :eh
-
-  .eh_frame ALIGN(8) : {
-    KEEP(*(.eh_frame .eh_frame.*))
-  } :eh
-
-  .dotnet_eh_table ALIGN(8) : {
-    KEEP(*(.dotnet_eh_table))
-  } :eh
-
-  /* The ROM image ends with the load copy of the RAM block when --remove-eh
-   * drops the unwind tables, and with the tables otherwise. The linker cannot
-   * tell which, so the platform manifest defines AIRBENDER_ROM_EH for a build
-   * that keeps them, and the bound then takes them in. */
+  /* The ROM image ends with the load copy of the RAM block, then the packed
+   * unwind tables: three words, the packed size, the unpacked size and the
+   * format (eh.c), then the LZ4 block. The linker reserves the most LZ4 can
+   * take for the tables, and patch_elf --pack-eh shrinks the section to what
+   * they took; a build that keeps no tables (--remove-eh) has the three
+   * words, all zero. The address is explicit: the ROM region places by VMA,
+   * and the load copy has none there. */
   __rom_image_end = __ram_init_load + (__ram_init_end - __ram_init_start);
-  /* The tables follow it in this order, each aligned to 8. Only their sizes
-   * are read: an ADDR() of one, or a symbol assigned inside it, would keep an
-   * empty table, which the linker then places in RAM. An empty one counts at
-   * most 7 bytes of alignment. */
-  __eh_tables_end = ALIGN(ALIGN(ALIGN(__rom_image_end, 8) + SIZEOF(.eh_frame_hdr), 8)
-                          + SIZEOF(.eh_frame), 8) + SIZEOF(.dotnet_eh_table);
-  __rom_end = DEFINED(AIRBENDER_ROM_EH) ? MAX(__rom_image_end, __eh_tables_end) : __rom_image_end;
-  ASSERT(__rom_end <= (DEFINED(AIRBENDER_ROM_SIZE) ? AIRBENDER_ROM_SIZE : 4M),
+  __eh_ram_size = __eh_ram_end - __eh_ram_start;
+  .eh_pack ALIGN(__rom_image_end, 8) : {
+    __eh_pack_start = .;
+    LONG(0)
+    LONG(0)
+    LONG(0)
+    . += DEFINED(AIRBENDER_ROM_EH) ? __eh_ram_size + __eh_ram_size / 255 + 16 : 0;
+    . = ALIGN(4);
+  } :ehpack
+
+  /* patch_elf --pack-eh bounds the image with the packed tables, which the
+   * linker cannot size. */
+  __rom_limit = DEFINED(AIRBENDER_ROM_SIZE) ? AIRBENDER_ROM_SIZE : 4M;
+  ASSERT(__eh_pack_start + 12 <= __rom_limit,
          "image does not fit Airbender's ROM; link with --defsym=AIRBENDER_ROM_SIZE=<bytes> to simulate it anyway")
 
   /DISCARD/ : {

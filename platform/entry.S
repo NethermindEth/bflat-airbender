@@ -96,6 +96,10 @@ _start:
     /* .bss needs no clearing: RAM starts zeroed, in the circuit (its memory
      * argument fixes the initial value at 0) and in the simulator alike, and
      * nothing runs before this entry point. It is megabytes. */
+    /* The unwind tables stay packed in ROM until the runtime looks a frame
+     * up; the runtime registers its code before then, and libunwind reads the
+     * header of .eh_frame_hdr to do it (eh.c). */
+    call    airbender_eh_init
     /* noos_start_main (bflat's noos module) replaces musl's
      * __libc_start_main: thread pointer, .init_array, then the .NET start-up.
      * It ends through musl's exit(), which pal wraps into zkvm_platform_exit. */

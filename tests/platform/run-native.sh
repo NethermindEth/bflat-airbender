@@ -8,6 +8,9 @@ flags=(-O2 -ffunction-sections -fdata-sections -Wl,--gc-sections -I src)
 "$cc" "${flags[@]}" -fsanitize=address,undefined -fno-sanitize-recover=undefined \
     tests/platform/input.c src/keccak.c src/u256_soft.c -o "$out/input"
 ASAN_OPTIONS=detect_leaks=0 "$out/input"
+"$cc" "${flags[@]}" -Wall -Wextra -Werror -fsanitize=address,undefined -fno-sanitize-recover=undefined \
+    tests/platform/eh-unpack.c -o "$out/eh-unpack"
+ASAN_OPTIONS=detect_leaks=0 "$out/eh-unpack"
 "$cc" "${flags[@]}" -fsanitize=undefined -fno-sanitize-recover=undefined tests/platform/division.c -o "$out/division"
 "$out/division"
 "$cc" "${flags[@]}" -fsanitize=address,undefined -fno-sanitize-recover=undefined \
