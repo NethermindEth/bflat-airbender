@@ -7,31 +7,53 @@ guests, for RV32IM with the ilp32 ABI
 The platform (`platform/`, see the manifest format in bflat-riscv64's
 `docs/manifest.md`) is what bflat links every Airbender guest with:
 
-- `airbender_entry.o` (`entry.S`): `_start`, which copies the initialized
-  data from ROM to RAM and enters the runtime, and the platform interface of
+- `airbender_entry.o` (`entry.S`, `eh.c`): `_start`, which copies the
+  initialized data from ROM to RAM and enters the runtime, the unpacker of
+  the unwind tables (see below), and the platform interface of
   bflat's pal: `zkvm_platform_exit` (success publishes the 16 output words in
   x10-x25 through the EXIT_SEQUENCE the Airbender tooling looks for; failure
   writes the cycle CSR, which no circuit satisfies) and `zkvm_platform_write`
   (the quasi-UART of the non-determinism CSR).
 - `airbender.ld`: the memory map. The ROM at address 0 holds the image, 4 MiB
-  in v3; the link fails if the image, with its unwind tables unless the
-  build passes `--remove-eh`, does not fit. The tables come last in the ROM,
-  after the load copy of the RAM block.
+  in v3: the code and the read-only data, then the load copy of the RAM
+  block, then the packed unwind tables. The link fails if the image without
+  the tables does not fit, and bflat's post-link step if it does not with
+  them.
 - `airbender.bflat.manifest`: the platform manifest. The modules of bflat it
   requires, the ISA (no C, A, F or D), the RyuJIT options (unsigned RV32M only,
   no unaligned access, the zkVM tuning measured on the Nethermind guest), the
   post-link steps (the FENCE and signed RV32M rewrites of the native code,
-  the removal of the unwind tables under `--remove-eh`, and the flat images
-  `<output>.bin` and `<output>.text` that Airbender loads), and the ISA
-  checks of the linked image, which fail the build on an F, D, C or A
-  instruction. The checks need a bflat that reads ELF32 images
-  (bflat-riscv64 #69), and `--remove-eh` one whose patch_elf takes it on an
-  ELF32 image.
+  the packing of the unwind tables, or their removal under `--remove-eh`,
+  and the flat images `<output>.bin` and `<output>.text` that Airbender
+  loads), and the ISA checks of the linked image, which fail the build on an
+  F, D, C or A instruction. The checks need a bflat that reads ELF32 images
+  (bflat-riscv64 #69), and the packing one whose patch_elf takes
+  `--pack-eh`.
 
 The image keeps its unwind tables, so a `throw` is dispatched to its `catch`
-and `finally` blocks. They take about half a MiB of the ROM of a large
-guest: build it with `--remove-eh` to drop them, and a `throw` then goes to
-the guest's `ZkvmThrow` handler or exits the guest.
+and `finally` blocks. Only a `throw` reads them, so the ROM holds them
+packed, and the guest unpacks them into RAM the first time the runtime
+looks a frame up:
+
+- `airbender.ld` links `.eh_frame_hdr`, `.eh_frame` and `.dotnet_eh_table`
+  to run from RAM, after `.bss`, and reserves `.eh_pack` at the end of the
+  ROM. bflat's `patch_elf --pack-eh` packs them there and keeps them out of
+  the flat image: `.eh_frame` with its FDEs in the order of the index and
+  their addresses as distances, the index left for the guest to rebuild,
+  all of it LZ4. It checks on the guest's own tables that the guest's
+  unpacker gives the unwinder the same FDE for every function. The
+  Nethermind guest's 329 KB take 56 KB of the ROM.
+- `_start` unpacks the 12-byte header of `.eh_frame_hdr`, all the runtime
+  reads of the tables when it registers its code. The first call of
+  `RhpSfiInit` (every walk of the stack: exception dispatch and stack
+  traces), `RhFindMethodStartAddress` or
+  `RhGetTargetOfUnboxingAndInstantiatingStub` unpacks the rest: the manifest
+  wraps them (`--wrap`). A guest that throws nothing never unpacks them; one
+  that does pays about 7.5 cycles a byte of the tables once, 2.4M cycles on
+  the Nethermind guest.
+
+Build a guest with `--remove-eh` to drop the tables, and a `throw` then goes
+to the guest's `ZkvmThrow` handler or exits the guest.
 
 `libairbender.a`, with its manifest `libairbender.bflat.manifest`, supplies
 what the guest reaches through `__Internal` P/Invokes
@@ -103,7 +125,7 @@ freestanding: bflat links it with musl's memory functions and the builtins,
 and the build fails if it needs anything else. bflat takes the library with
 `--extlib output/airbender/libairbender.bflat.manifest`: it reads every
 `.bflat.manifest` of the directory, the platform among them.
-`platform/build.sh <dir>` builds the platform alone, with clang only.
+`platform/build.sh <dir>` builds the platform alone, with clang and ld.lld only.
 
 The archive holds one object, in which only the entry points are global: the
 `zkvm_` accelerators, the I/O of Nethermind.Zkvm.Abstractions (`read_input`,

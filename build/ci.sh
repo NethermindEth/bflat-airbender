@@ -1,6 +1,7 @@
 #!/bin/bash
 # The build of CI and of the release: both platforms and the gates in the image of the Dockerfile,
-# then the accelerator vectors under qemu-riscv32 and the native trie, input and pairing tests on the host.
+# then the accelerator vectors under qemu-riscv32 and the native trie, input, unwind table and pairing tests
+# on the host.
 set -euo pipefail
 
 TOP="$(cd "$(dirname "$0")/.." && pwd -P)"

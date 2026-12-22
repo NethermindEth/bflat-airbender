@@ -91,8 +91,15 @@
       {
         "value": "--defsym=AIRBENDER_ROM_EH=1",
         "when": {"eh": "unwind"},
-        "note": "The image keeps its unwind tables at the end of the ROM: airbender.ld then bounds the image with them, so a guest they push past the ROM fails to link rather than at run time."
-      }
+        "note": "The image keeps its unwind tables: airbender.ld then reserves the ROM that patch_elf --pack-eh packs them into."
+      },
+      {
+        "value": "--wrap=RhpSfiInit",
+        "when": {"eh": "unwind"},
+        "note": "The tables stay packed until the first lookup of a frame (eh.c). RhpSfiInit starts every walk of the stack: exception dispatch and stack traces."
+      },
+      {"value": "--wrap=RhFindMethodStartAddress", "when": {"eh": "unwind"}},
+      {"value": "--wrap=RhGetTargetOfUnboxingAndInstantiatingStub", "when": {"eh": "unwind"}}
     ]
   },
   "checks": {
@@ -110,9 +117,14 @@
         "--unimp-csr",
         "0xc22",
         {
+          "value": "--pack-eh",
+          "when": {"eh": "unwind"},
+          "note": "Packs .eh_frame_hdr, .eh_frame and .dotnet_eh_table, which airbender.ld links to run from RAM, into .eh_pack at the end of the ROM (LZ4, after a filter that leaves the index for the guest to rebuild), and keeps them out of the flat image: 17% of their size on the Nethermind guest. eh.c unpacks them the first time the runtime looks a frame up."
+        },
+        {
           "value": "--remove-eh",
           "when": {"eh": "failfast"},
-          "note": "Drops .eh_frame, .eh_frame_hdr and .dotnet_eh_table, which is exactly what the unwinder reads. airbender.ld places them at the end of the ROM, so the flat image loses them too. Only when the build trades exception handling for size."
+          "note": "Drops .eh_frame, .eh_frame_hdr and .dotnet_eh_table, which is exactly what the unwinder reads. Only when the build trades exception handling for size."
         }
       ],
       "note": "The native code carries what Airbender cannot run: FENCE, which it rejects (a single hart has nothing to order), and the signed RV32M instructions, which v3 does not prove; the JIT emits neither for managed code. Airbender's transpiler also decodes the whole .text before the run and rejects any SYSTEM encoding it does not know: the ebreak with which the JIT ends a call to a noreturn helper, musl's ecalls, and the read of vlenb (0xc22) in the runtime's libunwind become UNIMP (csrrw x0, cycle, x0), which it takes as an illegal instruction. The guest reaches none of them."
@@ -149,7 +161,7 @@
       "guest_subst"
     ],
     "flags": ["no-atomics", "noos", "no-console"],
-    "note": "The unwind tables take about half a MiB of the ROM of a large guest: build it with --remove-eh to route every exception to its ZkvmThrow handler instead. No JitZkBumpAddr: the rv32 guest keeps the allocation helper call, which it was validated with.",
+    "note": "The unwind tables, packed, take about 60 KB of the ROM of a large guest: build it with --remove-eh to route every exception to its ZkvmThrow handler instead. No JitZkBumpAddr: the rv32 guest keeps the allocation helper call, which it was validated with.",
     "linker_script": "airbender.ld",
     "entry": "airbender_entry.o"
   }
