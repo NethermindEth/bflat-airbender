@@ -65,11 +65,11 @@ _start:
     la      gp, _global_pointer
     la      sp, _init_stack_top
 
-    /* Initialised RAM: one block linked to run in RAM and loaded in the ROM
-     * data space, which the delegations cannot read. 64 words a round, then
-     * the rest one by one: without .NET's data rehydration the block is
-     * hundreds of KiB, and each word takes a load and a store, so the pointer
-     * steps and the branch are what a longer round saves. */
+    /* Initialised RAM: one block linked to run in RAM and loaded in ROM, which
+     * the delegations cannot read. 64 words a round, then the rest one by
+     * one: without .NET's data rehydration the block is hundreds of KiB, and
+     * each word takes a load and a store, so the pointer steps and the branch
+     * are what a longer round saves. */
     la      t0, __ram_init_load
     la      t1, __ram_init_start
     la      t2, __ram_init_end
@@ -184,8 +184,6 @@ zkvm_platform_write:
     .type airbender_finish_success, @function
 airbender_finish_success:
     mv      s10, a0
-    .global airbender_exit_sequence
-airbender_exit_sequence:
     lw      a0, 0x0(s10)
     lw      a1, 0x4(s10)
     lw      a2, 0x8(s10)
@@ -211,30 +209,3 @@ airbender_finish_error:
     csrrw   x0, cycle, x0
 2:  j       2b
     .size airbender_finish_error, .-airbender_finish_error
-
-/* The exit sequence again, as data. Airbender derives the PC a finished run
- * ends on from the ROM image, the unique EXIT_SEQUENCE in it
- * (circuit_defs/setups program_setups.rs find_binary_exit_point), and the
- * image holds only the data space (airbender.ld): the linker script places
- * this copy there at the address of airbender_exit_sequence in the code. */
-    .section .rom_exit, "a", @progbits
-    .balign 4
-    .global airbender_exit_sequence_copy
-airbender_exit_sequence_copy:
-    lw      a0, 0x0(s10)
-    lw      a1, 0x4(s10)
-    lw      a2, 0x8(s10)
-    lw      a3, 0xc(s10)
-    lw      a4, 0x10(s10)
-    lw      a5, 0x14(s10)
-    lw      a6, 0x18(s10)
-    lw      a7, 0x1c(s10)
-    lw      s2, 0x20(s10)
-    lw      s3, 0x24(s10)
-    lw      s4, 0x28(s10)
-    lw      s5, 0x2c(s10)
-    lw      s6, 0x30(s10)
-    lw      s7, 0x34(s10)
-    lw      s8, 0x38(s10)
-    lw      s9, 0x3c(s10)
-3:  j       3b
